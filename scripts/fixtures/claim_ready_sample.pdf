@@ -1,0 +1,48 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 405 >>
+stream
+BT
+/F1 12 Tf
+72 720 Td
+(ClaimReady Test Claim - Ready) Tj
+0 -16 Td
+(Patient: Jane Smith \(1985-04-22\)) Tj
+0 -16 Td
+(Payer: Blue Cross | Member ID: ABC123) Tj
+0 -16 Td
+(DOS: 2025-01-19 | CPT: 99213 | ICD-10: R10.9) Tj
+0 -16 Td
+(Provider: Dr. Wilson | NPI: 1234567890 | CLIA: 12D3456789) Tj
+0 -16 Td
+(Coverage: Eligible + Covered | In Network: Yes) Tj
+0 -16 Td
+(NDC: 12345-6789-01 | Fee Schedule OK) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000696 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+766
+%%EOF

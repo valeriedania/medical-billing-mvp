@@ -14,6 +14,8 @@ export default function Home() {
   const [dateOfService, setDateOfService] = useState("");
   const [cptCode, setCptCode] = useState("");
   const [icdCode, setIcdCode] = useState("");
+  const [modifier, setModifier] = useState("");
+  const [diagnosisPointer, setDiagnosisPointer] = useState("");
   const [memberEligibleAtService, setMemberEligibleAtService] = useState(false);
   const [benefitCovered, setBenefitCovered] = useState(false);
   const [nonCoveredCharges, setNonCoveredCharges] = useState(false);
@@ -56,6 +58,7 @@ export default function Home() {
   const [patientIssues, setPatientIssues] = useState({});
   const [patientWarnings, setPatientWarnings] = useState({});
   const [patientBanner, setPatientBanner] = useState("error");
+  const [insuranceIssues, setInsuranceIssues] = useState({});
   const [recheckLoading, setRecheckLoading] = useState(false);
   const [activeTab, setActiveTab] = useState("overview");
   const [validationShown, setValidationShown] = useState(false);
@@ -142,6 +145,21 @@ export default function Home() {
     setPatientIssues(errors);
     setPatientWarnings(warnings);
     setPatientBanner(Object.keys(errors).length ? "error" : "success");
+    const insuranceFieldMap = {
+      modifier_present: "modifier",
+    };
+    const insErrors = {};
+    readinessRules.forEach((rule) => {
+      const field = insuranceFieldMap[rule.code];
+      if (!field || rule.status !== "fail") {
+        return;
+      }
+      insErrors[field] = rule.message;
+    });
+    if (icdCode && !diagnosisPointer) {
+      insErrors.diagnosisPointer = "Diagnosis pointer is required when an ICD-10 code is provided";
+    }
+    setInsuranceIssues(insErrors);
     setValidationShown(true);
   };
 
@@ -292,6 +310,8 @@ export default function Home() {
         date_of_service: dateOfService || new Date().toISOString().slice(0, 10),
         cpt_code: cptCode || null,
         icd_code: icdCode || null,
+        modifier: modifier || null,
+        diagnosis_pointer: diagnosisPointer || null,
         member_eligible_at_service: memberEligibleAtService,
         benefit_covered: benefitCovered,
         non_covered_charges: nonCoveredCharges,
@@ -1071,6 +1091,27 @@ export default function Home() {
                     />
                   </label>
                   <label>
+                    Modifier
+                    <input
+                      type="text"
+                      placeholder="Enter modifier"
+                      value={modifier}
+                      onChange={(event) => setModifier(event.target.value)}
+                      className={
+                        validationShown && insuranceIssues.modifier
+                          ? "field-error"
+                          : ""
+                      }
+                    />
+                    {validationShown && insuranceIssues.modifier ? (
+                      <p className="field-error-text">
+                        {insuranceIssues.modifier}
+                      </p>
+                    ) : null}
+                  </label>
+                </div>
+                <div className="insurance-grid-3">
+                  <label>
                     ICD-10 Code
                     <input
                       type="text"
@@ -1078,6 +1119,27 @@ export default function Home() {
                       value={icdCode}
                       onChange={(event) => setIcdCode(event.target.value)}
                     />
+                  </label>
+                  <label>
+                    Diagnosis Pointer
+                    <input
+                      type="text"
+                      placeholder="Enter diagnosis pointer"
+                      value={diagnosisPointer}
+                      onChange={(event) =>
+                        setDiagnosisPointer(event.target.value)
+                      }
+                      className={
+                        validationShown && insuranceIssues.diagnosisPointer
+                          ? "field-error"
+                          : ""
+                      }
+                    />
+                    {validationShown && insuranceIssues.diagnosisPointer ? (
+                      <p className="field-error-text">
+                        {insuranceIssues.diagnosisPointer}
+                      </p>
+                    ) : null}
                   </label>
                 </div>
               </div>

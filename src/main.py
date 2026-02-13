@@ -246,8 +246,8 @@ HEADER_ALIASES = {
         "date_of_births",
         "birth_date",
     ],
-    "member_id": ["insured_id", "member_id", "subscriber_id"],
-    "payer": ["insurance_name", "payer", "payer_name"],
+    "member_id": ["insured_id", "member_id", "subscriber_id", "primary_insured_id"],
+    "payer": ["insurance_name", "payer", "payer_name", "primary_insurance"],
     "patient_name": [
         "patient_name",
         "patient_full_name",
@@ -255,6 +255,7 @@ HEADER_ALIASES = {
         "patientname",
         "pt_name",
     ],
+    "icd_code": ["icd_code", "diagnosis_code", "icd_10_code", "icd10_code"],
 }
 
 

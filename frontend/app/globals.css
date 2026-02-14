@@ -74,16 +74,17 @@ p {
 
 .checkbox-grid {
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 6px 16px;
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .checkbox-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 16px;
+  gap: 8px;
+  font-size: 14px;
   font-weight: 600;
+  padding: 4px 0;
 }
 
 .checkbox-item input {
@@ -757,6 +758,9 @@ select {
   }
   .insurance-grid-2,
   .insurance-grid-3 {
+    grid-template-columns: 1fr;
+  }
+  .checkbox-grid {
     grid-template-columns: 1fr;
   }
 }

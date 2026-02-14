@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import ClaimSummaryPanel from "./ClaimSummaryPanel";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
@@ -722,46 +723,8 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="readiness-summary">
-        <div
-          className={`summary-pill ${
-            verdict === "not_ready"
-              ? "pill-not-ready"
-              : verdict === "warning"
-              ? "pill-warning"
-              : "pill-ready"
-          }`}
-        >
-          {verdict === "not_ready"
-            ? "Not Ready"
-            : verdict === "warning"
-            ? "Ready with Warnings"
-            : "Ready"}
-        </div>
-        <div className="summary-item">
-          <span className="summary-label">Readiness Score</span>
-          <span className="summary-value">
-            {readinessStats.readinessScore}%
-          </span>
-        </div>
-        <div className="summary-item">
-          <span className="summary-label">High Priority</span>
-          <span className="summary-value">{readinessStats.highPriority}</span>
-        </div>
-        <div className="summary-item">
-          <span className="summary-label">Warnings</span>
-          <span className="summary-value">{readinessStats.warnings}</span>
-        </div>
-        <button
-          className="primary-button"
-          type="button"
-          onClick={handleRerunReadiness}
-          disabled={!lastReadinessPayload || rerunLoading}
-        >
-          {rerunLoading ? "Re-checking..." : "Re-check readiness"}
-        </button>
-      </section>
-
+      <div className="claim-layout">
+        <div className="claim-workspace">
       <section className="tabs-card">
         <div className="tabs-header">
           <div className="tabs">
@@ -1070,7 +1033,7 @@ export default function Home() {
 
               <div className="tab-card">
                 <div className="patient-card-header">
-                  <h2>Claim Details</h2>
+                  <h2>Claim & Coverage</h2>
                 </div>
                 <div className="insurance-grid-3">
                   <label>
@@ -1142,12 +1105,7 @@ export default function Home() {
                     ) : null}
                   </label>
                 </div>
-              </div>
-
-              <div className="tab-card">
-                <div className="patient-card-header">
-                  <h2>Eligibility & Coverage</h2>
-                </div>
+                <div className="card-divider" />
                 <div className="checkbox-grid">
                   <label className="checkbox-item">
                     <input
@@ -1192,7 +1150,7 @@ export default function Home() {
 
               <div className="tab-card">
                 <div className="patient-card-header">
-                  <h2>Provider Information</h2>
+                  <h2>Provider & Subscriber</h2>
                 </div>
                 <div className="insurance-grid-2">
                   <label>
@@ -1229,12 +1187,7 @@ export default function Home() {
                     />
                   </label>
                 </div>
-              </div>
-
-              <div className="tab-card">
-                <div className="patient-card-header">
-                  <h2>Subscriber & Plan</h2>
-                </div>
+                <div className="card-divider" />
                 <div className="insurance-grid-2">
                   <label>
                     Subscriber Name
@@ -1301,149 +1254,29 @@ export default function Home() {
           ) : null}
         </div>
       </section>
+        </div>
 
-      {errorMessage ? <p className="error">{errorMessage}</p> : null}
-
-      {checklist.some((item) => item.status === "fail") ? (
-        <section className="card">
-          <div className="issues-header">
-            <h2>Errors & How to Fix</h2>
-            <span className="issue-pill">
-              {checklist.filter((item) => item.status === "fail").length}
-            </span>
-          </div>
-          {(() => {
-            const failedItems = checklist.filter(
-              (item) => item.status === "fail"
-            );
-            const sortedItems = [
-              ...failedItems.filter((item) => item.severity === "blocker"),
-              ...failedItems.filter((item) => item.severity !== "blocker"),
-            ];
-            const visibleItems = showAllErrors
-              ? sortedItems
-              : sortedItems.slice(0, 3);
-            const hiddenCount = Math.max(
-              0,
-              sortedItems.length - visibleItems.length
-            );
-
-            return (
-              <>
-                {visibleItems.map((item) => (
-                  <div key={item.id} className="error-block">
-                    <div className="error-row">
-                      <p className="error-title">❌ {item.message}</p>
-                      {item.severity === "blocker" ? (
-                        <span className="issue-priority">High Priority</span>
-                      ) : null}
-                    </div>
-                    <p className="error-guidance">💡 {item.fixGuidance}</p>
-                    <div className="error-actions">
-                      {item.helpLink ? (
-                        <a
-                          className="error-link"
-                          href={item.helpLink}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Learn more
-                        </a>
-                      ) : (
-                        <span className="error-link-muted">Learn more</span>
-                      )}
-                      <button className="fix-now" type="button">
-                        Fix Now →
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {hiddenCount > 0 ? (
-                  <button
-                    className="accordion-button"
-                    type="button"
-                    onClick={() => setShowAllErrors(true)}
-                  >
-                    ▼ Show {hiddenCount} more issues
-                  </button>
-                ) : sortedItems.length > 3 ? (
-                  <button
-                    className="accordion-button"
-                    type="button"
-                    onClick={() => setShowAllErrors(false)}
-                  >
-                    ▲ Show fewer issues
-                  </button>
-                ) : null}
-              </>
-            );
-          })()}
-        </section>
-      ) : null}
-
-      <section className="card">
-        <button
-          className="accordion-header"
-          type="button"
-          onClick={() => setChecklistOpen((prev) => !prev)}
-        >
-          <div>
-            <h2>Claim Readiness Checklist</h2>
-            <p className="accordion-subtext">
-              {checklistStats.total} checks · {checklistStats.passed} passed ·{" "}
-              {checklistStats.failed} failed
-            </p>
-          </div>
-          <span className="accordion-toggle">
-            {checklistOpen ? "▲" : "▼"}
-          </span>
-        </button>
-        {checklistOpen ? (
-          checklist.length ? (
-            <ul className="checklist">
-              {checklist.map((item) => (
-                <li key={item.id} className="checklist-item">
-                  <span
-                    className={
-                      item.status === "pass"
-                        ? "status-icon pass"
-                        : item.severity === "blocker"
-                        ? "status-icon blocker"
-                        : "status-icon warn"
-                    }
-                  >
-                    {item.status === "pass" ? "✔" : "!"}
-                  </span>
-                  <span>{item.message}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="placeholder">
-              Checklist results appear after verification.
-            </p>
-          )
-        ) : null}
-      </section>
-
-      <section className="card">
-        <h2>Claim Follow-Up Status</h2>
-        <label className="followup-label">
-          Current status
-          <select
-            value={followUpStatus}
-            onChange={handleFollowUpChange}
-          >
-            <option value="not_submitted">⏳ Not submitted yet</option>
-            <option value="submitted">📤 Submitted</option>
-            <option value="accepted">✅ Accepted</option>
-            <option value="rejected">❌ Rejected</option>
-          </select>
-        </label>
-        {followUpUpdatedAt ? (
-          <p className="followup-updated">Last updated: {followUpUpdatedAt}</p>
-        ) : null}
-      </section>
+        <div className="claim-summary">
+          <ClaimSummaryPanel
+            verdict={verdict}
+            readinessStats={readinessStats}
+            readinessCheckedAt={readinessCheckedAt}
+            lastReadinessPayload={lastReadinessPayload}
+            rerunLoading={rerunLoading}
+            handleRerunReadiness={handleRerunReadiness}
+            checklist={checklist}
+            checklistStats={checklistStats}
+            checklistOpen={checklistOpen}
+            setChecklistOpen={setChecklistOpen}
+            showAllErrors={showAllErrors}
+            setShowAllErrors={setShowAllErrors}
+            followUpStatus={followUpStatus}
+            handleFollowUpChange={handleFollowUpChange}
+            followUpUpdatedAt={followUpUpdatedAt}
+            errorMessage={errorMessage}
+          />
+        </div>
+      </div>
     </div>
   );
 }

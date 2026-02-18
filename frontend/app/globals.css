@@ -1010,6 +1010,95 @@ select {
   margin: 16px 0;
 }
 
+/* Line Item Accordion */
+.line-item-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  margin-top: 8px;
+}
+
+.line-item-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.line-item-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.line-item-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.add-line-btn {
+  margin-top: 8px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  padding: 10px;
+  width: 100%;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  color: #2b6cb0;
+}
+
+.add-line-btn:hover {
+  background: #edf2f7;
+}
+
+.remove-line-btn {
+  background: none;
+  border: none;
+  color: #e53e3e;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.remove-line-btn:hover {
+  text-decoration: underline;
+}
+
+.line-status-badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 600;
+  margin-left: 8px;
+}
+
+.line-status-badge.pass { background: #e6f4ea; color: #1e6f37; }
+.line-status-badge.error { background: #fdecea; color: #9f3a2f; }
+.line-status-badge.warning { background: #fefce8; color: #92400e; }
+.line-status-badge.incomplete { background: #f0f4f8; color: #425466; }
+
+.accordion-toggle {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.checklist-group-header {
+  font-size: 13px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  margin: 12px 0 4px;
+}
+
 /* 2-Column Workspace Layout */
 .claim-layout {
   display: grid;

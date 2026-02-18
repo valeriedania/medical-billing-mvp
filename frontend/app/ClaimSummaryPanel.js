@@ -26,6 +26,9 @@ export default function ClaimSummaryPanel({
   const visibleErrors = showAllErrors ? sortedErrors : sortedErrors.slice(0, 3);
   const hiddenCount = Math.max(0, sortedErrors.length - visibleErrors.length);
 
+  const claimLevelItems = checklist.filter((item) => !item.lineNumber);
+  const lineNumbers = [...new Set(checklist.filter((item) => item.lineNumber).map((item) => item.lineNumber))].sort((a, b) => a - b);
+
   return (
     <div className="summary-panel-inner">
       {/* Status + Metrics + Follow-Up — single compact card */}
@@ -178,24 +181,36 @@ export default function ClaimSummaryPanel({
         {checklistOpen ? (
           checklist.length ? (
             <div className="checklist-scroll">
-              <ul className="checklist">
-                {checklist.map((item) => (
-                  <li key={item.id} className="checklist-item">
-                    <span
-                      className={
-                        item.status === "pass"
-                          ? "status-icon pass"
-                          : item.severity === "blocker"
-                          ? "status-icon blocker"
-                          : "status-icon warn"
-                      }
-                    >
-                      {item.status === "pass" ? "\u2714" : "!"}
-                    </span>
-                    <span>{item.message}</span>
-                  </li>
-                ))}
-              </ul>
+              {claimLevelItems.length > 0 ? (
+                <>
+                  <h3 className="checklist-group-header">Claim</h3>
+                  <ul className="checklist">
+                    {claimLevelItems.map((item) => (
+                      <li key={item.id} className="checklist-item">
+                        <span className={item.status === "pass" ? "status-icon pass" : item.severity === "blocker" ? "status-icon blocker" : "status-icon warn"}>
+                          {item.status === "pass" ? "\u2714" : "!"}
+                        </span>
+                        <span>{item.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+              {lineNumbers.map((ln) => (
+                <div key={ln}>
+                  <h3 className="checklist-group-header">Line {ln}</h3>
+                  <ul className="checklist">
+                    {checklist.filter((item) => item.lineNumber === ln).map((item) => (
+                      <li key={item.id} className="checklist-item">
+                        <span className={item.status === "pass" ? "status-icon pass" : item.severity === "blocker" ? "status-icon blocker" : "status-icon warn"}>
+                          {item.status === "pass" ? "\u2714" : "!"}
+                        </span>
+                        <span>{item.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           ) : (
             <p className="placeholder">

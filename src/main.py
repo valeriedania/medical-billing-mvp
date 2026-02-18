@@ -1,6 +1,6 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from typing import Optional, List, Dict, Any
 from enum import Enum
 from uuid import uuid4
@@ -92,6 +92,19 @@ class RuleResult(BaseModel):
     rule_name: str
     status: RuleStatus
     severity: RuleSeverity
+    line_number: Optional[int] = None
+
+
+class LineItem(BaseModel):
+    line_number: int  # 1-6
+    cpt_code: Optional[str] = None
+    modifier: Optional[str] = None
+    icd_code: Optional[str] = None
+    diagnosis_pointer: Optional[str] = None
+    member_eligible: bool = False
+    service_covered: bool = False
+    non_covered_charges: bool = False
+    in_network: bool = False
 
 
 class ReadinessRequest(BaseModel):
@@ -99,19 +112,12 @@ class ReadinessRequest(BaseModel):
     insurance_id: str
     patient_dob: Optional[date] = None
     date_of_service: Optional[date] = None
-    cpt_code: Optional[str] = None
-    icd_code: Optional[str] = None
-    modifier: Optional[str] = None
-    diagnosis_pointer: Optional[str] = None
+    line_items: List[LineItem] = []
     patient_address: Optional[str] = None
     patient_city: Optional[str] = None
     patient_state: Optional[str] = None
     patient_zip: Optional[str] = None
     patient_phone: Optional[str] = None
-    member_eligible_at_service: Optional[bool] = None
-    benefit_covered: Optional[bool] = None
-    non_covered_charges: Optional[bool] = None
-    in_network_provider: Optional[bool] = None
     ordering_provider_name: Optional[str] = None
     ordering_provider_npi: Optional[str] = None
     clia_number: Optional[str] = None
@@ -126,11 +132,31 @@ class ReadinessRequest(BaseModel):
     plan_valid: Optional[bool] = None
     duplicate_claim: Optional[bool] = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def wrap_flat_fields(cls, data):
+        """Backward compatibility: wrap old flat line-item fields into line_items."""
+        if isinstance(data, dict) and "line_items" not in data and "cpt_code" in data:
+            item = {
+                "line_number": 1,
+                "cpt_code": data.pop("cpt_code", None),
+                "modifier": data.pop("modifier", None),
+                "icd_code": data.pop("icd_code", None),
+                "diagnosis_pointer": data.pop("diagnosis_pointer", None),
+                "member_eligible": data.pop("member_eligible_at_service", None) or False,
+                "service_covered": data.pop("benefit_covered", None) or False,
+                "non_covered_charges": data.pop("non_covered_charges", None) or False,
+                "in_network": data.pop("in_network_provider", None) or False,
+            }
+            data["line_items"] = [item]
+        return data
+
 
 class ReadinessResponse(BaseModel):
     readiness_status: str
     denial_risk: str
     rules: List[RuleResult]
+    line_summaries: List[dict] = []
 
 
 class ClaimUploadResponse(BaseModel):
@@ -183,6 +209,8 @@ def rule_fix_guidance(rule_name: str, status: RuleStatus) -> str:
         "plan_valid": "Update plan information so it matches the payer record.",
         "date_of_service_present": "Enter the date of service.",
         "cpt_code_present": "Enter the CPT code for the billed service.",
+        "modifier_present": "Add the applicable modifier for this service line.",
+        "diagnosis_pointer_present": "Add the diagnosis pointer linking this line to the ICD-10 code.",
         "icd_code_present": "Enter the ICD-10 diagnosis code.",
         "member_id_present": "Enter the insurance member ID.",
         "plan_type_present": "Select the plan type.",
@@ -203,6 +231,7 @@ def build_rule(
     status: RuleStatus,
     severity: RuleSeverity,
     message: str,
+    line_number: Optional[int] = None,
 ) -> RuleResult:
     return RuleResult(
         code=rule_name.upper(),
@@ -212,6 +241,7 @@ def build_rule(
         rule_name=rule_name,
         status=status,
         severity=severity,
+        line_number=line_number,
     )
 
 
@@ -367,6 +397,55 @@ async def create_insurance(payload: InsuranceCreate) -> Insurance:
     return insurance
 
 
+def check_line_item(item: LineItem) -> List[RuleResult]:
+    """Run line-level validation checks for a single line item."""
+    ln = item.line_number
+    results: List[RuleResult] = []
+    prefix = f"Line {ln}: " if ln else ""
+
+    if item.cpt_code:
+        results.append(build_rule("cpt_code_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}CPT code captured.", line_number=ln))
+    else:
+        results.append(build_rule("cpt_code_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}CPT code is missing.", line_number=ln))
+
+    if item.modifier:
+        results.append(build_rule("modifier_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}Modifier captured.", line_number=ln))
+    else:
+        results.append(build_rule("modifier_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}Modifier is missing.", line_number=ln))
+
+    if item.icd_code:
+        results.append(build_rule("icd_code_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}ICD-10 code captured.", line_number=ln))
+    else:
+        results.append(build_rule("icd_code_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}ICD-10 code is missing.", line_number=ln))
+
+    if item.diagnosis_pointer:
+        results.append(build_rule("diagnosis_pointer_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}Diagnosis pointer captured.", line_number=ln))
+    else:
+        results.append(build_rule("diagnosis_pointer_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}Diagnosis pointer is missing.", line_number=ln))
+
+    if item.member_eligible:
+        results.append(build_rule("member_eligible_at_service", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}Member is eligible at time of service.", line_number=ln))
+    else:
+        results.append(build_rule("member_eligible_at_service", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Member eligibility at time of service is missing or failed.", line_number=ln))
+
+    if item.service_covered:
+        results.append(build_rule("benefit_covered", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}Service is covered under the benefit plan.", line_number=ln))
+    else:
+        results.append(build_rule("benefit_covered", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Service coverage under the benefit plan is missing or failed.", line_number=ln))
+
+    if item.non_covered_charges is False:
+        results.append(build_rule("non_covered_charges", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}No non-covered charges detected.", line_number=ln))
+    else:
+        results.append(build_rule("non_covered_charges", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Non-covered charges are present or not verified.", line_number=ln))
+
+    if item.in_network:
+        results.append(build_rule("in_network_provider", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}Services provided by network/primary care providers.", line_number=ln))
+    else:
+        results.append(build_rule("in_network_provider", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Network/primary care provider requirement not verified.", line_number=ln))
+
+    return results
+
+
 # --- Feature 4: Claim Readiness Check ---
 @app.post("/api/claim-readiness", response_model=ReadinessResponse)
 async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
@@ -448,81 +527,10 @@ async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
             )
         )
 
-    if payload.cpt_code:
-        rules.append(
-            build_rule(
-                rule_name="cpt_code_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="CPT code captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="cpt_code_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="CPT code is missing.",
-            )
-        )
-
-    if payload.modifier:
-        rules.append(
-            build_rule(
-                rule_name="modifier_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Modifier captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="modifier_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Modifier is missing.",
-            )
-        )
-
-    if payload.diagnosis_pointer:
-        rules.append(
-            build_rule(
-                rule_name="diagnosis_pointer_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Diagnosis pointer captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="diagnosis_pointer_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Diagnosis pointer is missing.",
-            )
-        )
-
-    if payload.icd_code:
-        rules.append(
-            build_rule(
-                rule_name="icd_code_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="ICD-10 code captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="icd_code_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="ICD-10 code is missing.",
-            )
-        )
+    # --- Line-level checks (run per line item) ---
+    items = payload.line_items or [LineItem(line_number=1)]
+    for item in items:
+        rules.extend(check_line_item(item))
 
     if payload.patient_dob:
         rules.append(
@@ -559,83 +567,6 @@ async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
                 status=RuleStatus.FAIL,
                 severity=RuleSeverity.BLOCKER,
                 message="Date of service is missing.",
-            )
-        )
-
-    # Eligibility & coverage checks (blockers)
-    if payload.member_eligible_at_service is True:
-        rules.append(
-            build_rule(
-                rule_name="member_eligible_at_service",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Member is eligible at time of service.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="member_eligible_at_service",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Member eligibility at time of service is missing or failed.",
-            )
-        )
-
-    if payload.benefit_covered is True:
-        rules.append(
-            build_rule(
-                rule_name="benefit_covered",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Service is covered under the benefit plan.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="benefit_covered",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Service coverage under the benefit plan is missing or failed.",
-            )
-        )
-
-    if payload.non_covered_charges is False:
-        rules.append(
-            build_rule(
-                rule_name="non_covered_charges",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="No non-covered charges detected.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="non_covered_charges",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Non-covered charges are present or not verified.",
-            )
-        )
-
-    if payload.in_network_provider is True:
-        rules.append(
-            build_rule(
-                rule_name="in_network_provider",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Services provided by network/primary care providers.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="in_network_provider",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Network/primary care provider requirement not verified.",
             )
         )
 
@@ -1016,10 +947,30 @@ async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
         denial_risk = "Low"
         readiness_status = "Ready"
 
+    # Build line summaries
+    line_summaries = []
+    for item in items:
+        ln = item.line_number
+        line_rules = [r for r in rules if r.line_number == ln]
+        if any(r.status == RuleStatus.FAIL and r.severity == RuleSeverity.BLOCKER for r in line_rules):
+            line_status = "error"
+        elif any(r.status == RuleStatus.FAIL for r in line_rules):
+            line_status = "warning"
+        elif all(r.status == RuleStatus.PASS for r in line_rules):
+            line_status = "pass"
+        else:
+            line_status = "incomplete"
+        line_summaries.append({
+            "line_number": ln,
+            "cpt_code": item.cpt_code,
+            "status": line_status,
+        })
+
     return ReadinessResponse(
         readiness_status=readiness_status,
         denial_risk=denial_risk,
         rules=rules,
+        line_summaries=line_summaries,
     )
 
 
@@ -1047,7 +998,46 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
     if not rows:
         raise HTTPException(status_code=400, detail="CSV file is empty.")
 
-    row = resolve_row(rows[0])
+    # Resolve all rows
+    resolved_rows = [resolve_row(r) for r in rows]
+
+    # Group rows by (patient_name, date_of_service, payer) — each group = one claim
+    groups: Dict[str, List[Dict[str, str]]] = {}
+    for r in resolved_rows:
+        key = (
+            (r.get("patient_name") or "").strip().lower(),
+            (r.get("date_of_service") or "").strip().lower(),
+            (r.get("payer") or "").strip().lower(),
+        )
+        groups.setdefault(str(key), []).append(r)
+
+    # Use the first group for this endpoint (single-claim upload)
+    first_key = next(iter(groups))
+    group_rows = groups[first_key]
+
+    if len(group_rows) > 6:
+        raise HTTPException(
+            status_code=400,
+            detail="A CMS-1500 claim supports a maximum of 6 service line items.",
+        )
+
+    # Build line items from grouped rows
+    line_items = []
+    for idx, r in enumerate(group_rows):
+        line_items.append(LineItem(
+            line_number=idx + 1,
+            cpt_code=r.get("cpt_code") or None,
+            modifier=r.get("modifier") or None,
+            icd_code=r.get("icd_code") or None,
+            diagnosis_pointer=r.get("diagnosis_pointer") or None,
+            member_eligible=parse_bool(r.get("member_eligible_at_service")) or False,
+            service_covered=parse_bool(r.get("benefit_covered")) or False,
+            non_covered_charges=parse_bool(r.get("non_covered_charges")) or False,
+            in_network=parse_bool(r.get("in_network_provider")) or False,
+        ))
+
+    # Use first row for claim-level fields
+    row = group_rows[0]
     patient = Patient(
         id=str(uuid4()),
         name=get_required(row, "patient_name"),
@@ -1069,19 +1059,12 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
         insurance_id=insurance.id,
         patient_dob=patient.date_of_birth,
         date_of_service=parse_date(row.get("date_of_service")),
-        cpt_code=row.get("cpt_code") or None,
-        icd_code=row.get("icd_code") or None,
-        modifier=row.get("modifier") or None,
-        diagnosis_pointer=row.get("diagnosis_pointer") or None,
+        line_items=line_items,
         patient_address=row.get("patient_address") or None,
         patient_city=row.get("patient_city") or None,
         patient_state=row.get("patient_state") or None,
         patient_zip=row.get("patient_zip") or None,
         patient_phone=row.get("patient_phone") or None,
-        member_eligible_at_service=parse_bool(row.get("member_eligible_at_service")),
-        benefit_covered=parse_bool(row.get("benefit_covered")),
-        non_covered_charges=parse_bool(row.get("non_covered_charges")),
-        in_network_provider=parse_bool(row.get("in_network_provider")),
         ordering_provider_name=row.get("ordering_provider_name") or None,
         ordering_provider_npi=row.get("ordering_provider_npi") or None,
         clia_number=row.get("clia_number") or None,

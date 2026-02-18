@@ -13,14 +13,11 @@ export default function Home() {
   const [memberId, setMemberId] = useState("");
   const [planType, setPlanType] = useState("");
   const [dateOfService, setDateOfService] = useState("");
-  const [cptCode, setCptCode] = useState("");
-  const [icdCode, setIcdCode] = useState("");
-  const [modifier, setModifier] = useState("");
-  const [diagnosisPointer, setDiagnosisPointer] = useState("");
-  const [memberEligibleAtService, setMemberEligibleAtService] = useState(false);
-  const [benefitCovered, setBenefitCovered] = useState(false);
-  const [nonCoveredCharges, setNonCoveredCharges] = useState(false);
-  const [inNetworkProvider, setInNetworkProvider] = useState(false);
+  const [lineItems, setLineItems] = useState([
+    { lineNumber: 1, cptCode: "", modifier: "", icdCode: "", diagnosisPointer: "",
+      memberEligible: false, serviceCovered: false, nonCoveredCharges: false, inNetwork: false },
+  ]);
+  const [expandedLines, setExpandedLines] = useState([true]);
   const [orderingProviderName, setOrderingProviderName] = useState("");
   const [orderingProviderNpi, setOrderingProviderNpi] = useState("");
   const [cliaNumber, setCliaNumber] = useState("");
@@ -106,11 +103,13 @@ export default function Home() {
     const readinessRules = readiness.rules.map((rule, index) => ({
       id: index,
       code: rule.code,
+      ruleName: rule.rule_name,
       message: rule.message,
       fixGuidance: rule.fix_guidance,
       helpLink: rule.help_link,
       status: rule.status,
       severity: rule.severity,
+      lineNumber: rule.line_number || null,
     }));
     setDenialRisk(readiness.denial_risk);
     setChecklist(readinessRules);
@@ -133,7 +132,7 @@ export default function Home() {
     const errors = {};
     const warnings = {};
     readinessRules.forEach((rule) => {
-      const field = patientFieldMap[rule.rule_name];
+      const field = patientFieldMap[rule.ruleName];
       if (!field || rule.status !== "fail") {
         return;
       }
@@ -146,20 +145,22 @@ export default function Home() {
     setPatientIssues(errors);
     setPatientWarnings(warnings);
     setPatientBanner(Object.keys(errors).length ? "error" : "success");
-    const insuranceFieldMap = {
-      modifier_present: "modifier",
-    };
     const insErrors = {};
     readinessRules.forEach((rule) => {
-      const field = insuranceFieldMap[rule.code];
-      if (!field || rule.status !== "fail") {
-        return;
+      if (rule.status !== "fail" || rule.lineNumber === null) return;
+      const ln = rule.lineNumber;
+      if (rule.code === "MODIFIER_PRESENT") {
+        insErrors[`modifier_${ln}`] = rule.message;
       }
-      insErrors[field] = rule.message;
+      if (rule.code === "DIAGNOSIS_POINTER_PRESENT") {
+        insErrors[`diagnosisPointer_${ln}`] = rule.message;
+      }
     });
-    if (icdCode && !diagnosisPointer) {
-      insErrors.diagnosisPointer = "Diagnosis pointer is required when an ICD-10 code is provided";
-    }
+    lineItems.forEach((item) => {
+      if (item.icdCode && !item.diagnosisPointer) {
+        insErrors[`diagnosisPointer_${item.lineNumber}`] = "Diagnosis pointer is required when an ICD-10 code is provided";
+      }
+    });
     setInsuranceIssues(insErrors);
     setValidationShown(true);
   };
@@ -222,6 +223,42 @@ export default function Home() {
     setPatientWarnings({});
     setPatientBanner("error");
     setValidationShown(false);
+  };
+
+  const updateLineItem = (index, field, value) => {
+    setLineItems(prev => prev.map((item, i) => i === index ? { ...item, [field]: value } : item));
+  };
+
+  const addLineItem = () => {
+    if (lineItems.length >= 6) return;
+    setLineItems(prev => [...prev, {
+      lineNumber: prev.length + 1, cptCode: "", modifier: "", icdCode: "", diagnosisPointer: "",
+      memberEligible: false, serviceCovered: false, nonCoveredCharges: false, inNetwork: false,
+    }]);
+    setExpandedLines(prev => [...prev, true]);
+  };
+
+  const removeLineItem = (index) => {
+    if (lineItems.length <= 1) return;
+    setLineItems(prev => prev.filter((_, i) => i !== index).map((item, i) => ({ ...item, lineNumber: i + 1 })));
+    setExpandedLines(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const getLineStatus = (lineNumber) => {
+    const lineRules = checklist.filter(r => r.lineNumber === lineNumber);
+    if (!lineRules.length) return null;
+    if (lineRules.some(r => r.status === "fail" && r.severity === "blocker")) return "error";
+    if (lineRules.some(r => r.status === "fail")) return "warning";
+    if (lineRules.every(r => r.status === "pass")) return "pass";
+    return "incomplete";
+  };
+
+  const toggleLineExpanded = (index) => {
+    setExpandedLines(prev => {
+      const next = [...prev];
+      next[index] = !next[index];
+      return next;
+    });
   };
 
   const readinessStats = (() => {
@@ -309,14 +346,17 @@ export default function Home() {
         patient_id: patient.id,
         insurance_id: insurance.id,
         date_of_service: dateOfService || new Date().toISOString().slice(0, 10),
-        cpt_code: cptCode || null,
-        icd_code: icdCode || null,
-        modifier: modifier || null,
-        diagnosis_pointer: diagnosisPointer || null,
-        member_eligible_at_service: memberEligibleAtService,
-        benefit_covered: benefitCovered,
-        non_covered_charges: nonCoveredCharges,
-        in_network_provider: inNetworkProvider,
+        line_items: lineItems.map(item => ({
+          line_number: item.lineNumber,
+          cpt_code: item.cptCode || null,
+          modifier: item.modifier || null,
+          icd_code: item.icdCode || null,
+          diagnosis_pointer: item.diagnosisPointer || null,
+          member_eligible: item.memberEligible,
+          service_covered: item.serviceCovered,
+          non_covered_charges: item.nonCoveredCharges,
+          in_network: item.inNetwork,
+        })),
         ordering_provider_name: orderingProviderName || null,
         ordering_provider_npi: orderingProviderNpi || null,
         clia_number: cliaNumber || null,
@@ -498,6 +538,24 @@ export default function Home() {
       setMemberId(payload.insurance.member_id);
       setPlanType(payload.insurance.plan_type);
       setLastReadinessPayload(payload.readiness_input);
+      // Populate line items from response
+      const ri = payload.readiness_input;
+      if (ri.line_items && ri.line_items.length > 0) {
+        const items = ri.line_items.map((li) => ({
+          lineNumber: li.line_number,
+          cptCode: li.cpt_code || "",
+          modifier: li.modifier || "",
+          icdCode: li.icd_code || "",
+          diagnosisPointer: li.diagnosis_pointer || "",
+          memberEligible: li.member_eligible || false,
+          serviceCovered: li.service_covered || false,
+          nonCoveredCharges: li.non_covered_charges || false,
+          inNetwork: li.in_network || false,
+        }));
+        setLineItems(items);
+        setExpandedLines(items.map((_, i) => i === 0));
+      }
+      if (ri.date_of_service) setDateOfService(ri.date_of_service);
       const parsed = buildParsedClaim(payload);
       setParsedClaim(parsed);
       setClaimOverrides({});
@@ -1035,7 +1093,7 @@ export default function Home() {
                 <div className="patient-card-header">
                   <h2>Claim & Coverage</h2>
                 </div>
-                <div className="insurance-grid-3">
+                <div className="insurance-full">
                   <label>
                     Date of Service
                     <input
@@ -1044,108 +1102,109 @@ export default function Home() {
                       onChange={(event) => setDateOfService(event.target.value)}
                     />
                   </label>
-                  <label>
-                    CPT Code
-                    <input
-                      type="text"
-                      placeholder="Enter CPT code"
-                      value={cptCode}
-                      onChange={(event) => setCptCode(event.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Modifier
-                    <input
-                      type="text"
-                      placeholder="Enter modifier"
-                      value={modifier}
-                      onChange={(event) => setModifier(event.target.value)}
-                      className={
-                        validationShown && insuranceIssues.modifier
-                          ? "field-error"
-                          : ""
-                      }
-                    />
-                    {validationShown && insuranceIssues.modifier ? (
-                      <p className="field-error-text">
-                        {insuranceIssues.modifier}
-                      </p>
-                    ) : null}
-                  </label>
                 </div>
-                <div className="insurance-grid-3">
-                  <label>
-                    ICD-10 Code
-                    <input
-                      type="text"
-                      placeholder="Enter ICD-10 code"
-                      value={icdCode}
-                      onChange={(event) => setIcdCode(event.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Diagnosis Pointer
-                    <input
-                      type="text"
-                      placeholder="Enter diagnosis pointer"
-                      value={diagnosisPointer}
-                      onChange={(event) =>
-                        setDiagnosisPointer(event.target.value)
-                      }
-                      className={
-                        validationShown && insuranceIssues.diagnosisPointer
-                          ? "field-error"
-                          : ""
-                      }
-                    />
-                    {validationShown && insuranceIssues.diagnosisPointer ? (
-                      <p className="field-error-text">
-                        {insuranceIssues.diagnosisPointer}
-                      </p>
-                    ) : null}
-                  </label>
-                </div>
-                <div className="card-divider" />
-                <div className="checkbox-grid">
-                  <label className="checkbox-item">
-                    <input
-                      type="checkbox"
-                      checked={memberEligibleAtService}
-                      onChange={(event) =>
-                        setMemberEligibleAtService(event.target.checked)
-                      }
-                    />
-                    Member eligible at time of service
-                  </label>
-                  <label className="checkbox-item">
-                    <input
-                      type="checkbox"
-                      checked={benefitCovered}
-                      onChange={(event) => setBenefitCovered(event.target.checked)}
-                    />
-                    Service covered by benefit plan
-                  </label>
-                  <label className="checkbox-item">
-                    <input
-                      type="checkbox"
-                      checked={nonCoveredCharges}
-                      onChange={(event) =>
-                        setNonCoveredCharges(event.target.checked)
-                      }
-                    />
-                    Non-covered charges present
-                  </label>
-                  <label className="checkbox-item">
-                    <input
-                      type="checkbox"
-                      checked={inNetworkProvider}
-                      onChange={(event) =>
-                        setInNetworkProvider(event.target.checked)
-                      }
-                    />
-                    In-network / primary care provider
-                  </label>
-                </div>
+
+                {lineItems.map((item, index) => {
+                  const ln = item.lineNumber;
+                  const status = getLineStatus(ln);
+                  return (
+                    <div key={ln} className="line-item-card">
+                      <button
+                        className="line-item-header"
+                        type="button"
+                        onClick={() => toggleLineExpanded(index)}
+                      >
+                        <span>
+                          Line {ln} — {item.cptCode || "No CPT"}
+                          {status ? (
+                            <span className={`line-status-badge ${status}`}>
+                              {status === "pass" ? "Pass" : status === "error" ? "Error" : status === "warning" ? "Warning" : "Incomplete"}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="accordion-toggle">{expandedLines[index] ? "\u25B2" : "\u25BC"}</span>
+                      </button>
+                      {expandedLines[index] ? (
+                        <div className="line-item-body">
+                          <div className="insurance-grid-2">
+                            <label>
+                              CPT Code
+                              <input
+                                type="text"
+                                placeholder="Enter CPT code"
+                                value={item.cptCode}
+                                onChange={(e) => updateLineItem(index, "cptCode", e.target.value)}
+                              />
+                            </label>
+                            <label>
+                              Modifier
+                              <input
+                                type="text"
+                                placeholder="Enter modifier"
+                                value={item.modifier}
+                                onChange={(e) => updateLineItem(index, "modifier", e.target.value)}
+                                className={validationShown && insuranceIssues[`modifier_${ln}`] ? "field-error" : ""}
+                              />
+                              {validationShown && insuranceIssues[`modifier_${ln}`] ? (
+                                <p className="field-error-text">{insuranceIssues[`modifier_${ln}`]}</p>
+                              ) : null}
+                            </label>
+                          </div>
+                          <div className="insurance-grid-2">
+                            <label>
+                              ICD-10 Code
+                              <input
+                                type="text"
+                                placeholder="Enter ICD-10 code"
+                                value={item.icdCode}
+                                onChange={(e) => updateLineItem(index, "icdCode", e.target.value)}
+                              />
+                            </label>
+                            <label>
+                              Diagnosis Pointer
+                              <input
+                                type="text"
+                                placeholder="Enter diagnosis pointer"
+                                value={item.diagnosisPointer}
+                                onChange={(e) => updateLineItem(index, "diagnosisPointer", e.target.value)}
+                                className={validationShown && insuranceIssues[`diagnosisPointer_${ln}`] ? "field-error" : ""}
+                              />
+                              {validationShown && insuranceIssues[`diagnosisPointer_${ln}`] ? (
+                                <p className="field-error-text">{insuranceIssues[`diagnosisPointer_${ln}`]}</p>
+                              ) : null}
+                            </label>
+                          </div>
+                          <div className="checkbox-grid">
+                            <label className="checkbox-item">
+                              <input type="checkbox" checked={item.memberEligible} onChange={(e) => updateLineItem(index, "memberEligible", e.target.checked)} />
+                              Member eligible at time of service
+                            </label>
+                            <label className="checkbox-item">
+                              <input type="checkbox" checked={item.serviceCovered} onChange={(e) => updateLineItem(index, "serviceCovered", e.target.checked)} />
+                              Service covered by benefit plan
+                            </label>
+                            <label className="checkbox-item">
+                              <input type="checkbox" checked={item.nonCoveredCharges} onChange={(e) => updateLineItem(index, "nonCoveredCharges", e.target.checked)} />
+                              Non-covered charges present
+                            </label>
+                            <label className="checkbox-item">
+                              <input type="checkbox" checked={item.inNetwork} onChange={(e) => updateLineItem(index, "inNetwork", e.target.checked)} />
+                              In-network / primary care provider
+                            </label>
+                          </div>
+                          {lineItems.length > 1 ? (
+                            <div className="line-item-actions">
+                              <button type="button" className="remove-line-btn" onClick={() => removeLineItem(index)}>Remove Line</button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                {lineItems.length < 6 ? (
+                  <button type="button" className="add-line-btn" onClick={addLineItem}>+ Add Line Item</button>
+                ) : null}
               </div>
 
               <div className="tab-card">

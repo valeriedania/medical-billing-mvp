@@ -10,6 +10,7 @@ import csv
 import io
 import os
 import json
+from src.config import MAX_LINE_ITEMS_PER_CLAIM
 
 app = FastAPI(title="Medical Billing Automation MVP")
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -85,7 +86,7 @@ class CheckResult(BaseModel):
 
 
 class LineItem(BaseModel):
-    line_number: int  # 1-6
+    line_number: int
     cpt_code: Optional[str] = None
     modifier: Optional[str] = None
     icd_code: Optional[str] = None
@@ -598,7 +599,7 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
     first_key = next(iter(groups))
     group_rows = groups[first_key]
 
-    if len(group_rows) > 6:
+    if len(group_rows) > MAX_LINE_ITEMS_PER_CLAIM:
         row0 = group_rows[0]
         fn_display = (row0.get("patient_first_name") or "").strip()
         ln_display = (row0.get("patient_last_name") or "").strip()
@@ -609,7 +610,7 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
         dos_display = (row0.get("date_of_service") or "").strip()
         raise HTTPException(
             status_code=400,
-            detail=f"Claim for {fn_display} {ln_display} on {dos_display} has {len(group_rows)} service lines. CMS-1500 supports a maximum of 6.",
+            detail=f"Claim for {fn_display} {ln_display} on {dos_display} has {len(group_rows)} service lines, which exceeds the maximum of {MAX_LINE_ITEMS_PER_CLAIM}.",
         )
 
     # Build line items from grouped rows

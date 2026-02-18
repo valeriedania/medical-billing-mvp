@@ -1,6 +1,7 @@
 import io
 from fastapi.testclient import TestClient
 from src.main import app, submitted_claims
+from src.config import MAX_LINE_ITEMS_PER_CLAIM
 
 
 client = TestClient(app)
@@ -196,16 +197,17 @@ def test_csv_grouping_different_claims():
     assert "Bob" in data["patient"]["name"] or "Williams" in data["patient"]["name"]
 
 
-# ---------- 5. test_csv_max_six_lines ----------
+# ---------- 5. test_csv_max_lines ----------
 
-def test_csv_max_six_lines():
-    """CSV with 7+ rows for the same patient → 400 error."""
+def test_csv_max_lines():
+    """CSV with more rows than MAX_LINE_ITEMS_PER_CLAIM → 400 error."""
     header = (
         "patient_first_name,patient_last_name,date_of_birth,date_of_service,"
         "payer,member_id,plan_type,cpt_code,icd_code\n"
     )
     row_template = "Eve,Foster,1992-03-10,2025-09-01,UHC,EF400,PPO,{cpt},J06.9\n"
-    cpt_codes = ["99213", "99214", "36415", "85025", "80053", "71046", "93000"]
+    overflow_count = MAX_LINE_ITEMS_PER_CLAIM + 1
+    cpt_codes = [f"{99200 + i}" for i in range(overflow_count)]
     rows = "".join(row_template.format(cpt=c) for c in cpt_codes)
     csv_content = header + rows
 
@@ -216,8 +218,8 @@ def test_csv_max_six_lines():
     )
     assert resp.status_code == 400
     detail = resp.json()["detail"]
-    assert "7 service lines" in detail
-    assert "maximum of 6" in detail
+    assert f"{overflow_count} service lines" in detail
+    assert f"maximum of {MAX_LINE_ITEMS_PER_CLAIM}" in detail
 
 
 # ---------- 6. test_line_summary_statuses ----------
@@ -375,3 +377,104 @@ def test_remove_line_recalculates():
 
     # 1 line summary instead of 2
     assert len(data2["line_summaries"]) == 1
+
+
+# ---------- 9. test_eight_line_claim ----------
+
+def test_eight_line_claim():
+    """A claim with 8 lines should parse, validate, and score correctly."""
+    pid, iid = _create_patient_and_insurance(
+        name="Eight Lines", dob="1987-09-12", payer="Anthem", member_id="EL800"
+    )
+    items = [
+        _full_line_item(i + 1, cpt_code=f"{99210 + i}", icd_code="J06.9")
+        for i in range(8)
+    ]
+    resp = client.post(
+        "/api/claim-readiness",
+        json={
+            "patient_id": pid,
+            "insurance_id": iid,
+            "patient_dob": "1987-09-12",
+            "date_of_service": "2025-05-15",
+            "member_eligible_at_service": True,
+            "line_items": items,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["line_summaries"]) == 8
+    # Each line should have checks
+    for ln in range(1, 9):
+        line_checks = [c for c in data["checks"] if c["line_number"] == ln]
+        assert len(line_checks) > 0
+
+
+# ---------- 10. test_twelve_line_claim ----------
+
+def test_twelve_line_claim():
+    """Verify scoring formula works at higher counts."""
+    pid, iid = _create_patient_and_insurance(
+        name="Twelve Lines", dob="1982-11-30", payer="Molina", member_id="TL120"
+    )
+    items = [
+        _full_line_item(i + 1, cpt_code=f"{99210 + i}", icd_code="J06.9")
+        for i in range(12)
+    ]
+    resp = client.post(
+        "/api/claim-readiness",
+        json={
+            "patient_id": pid,
+            "insurance_id": iid,
+            "patient_dob": "1982-11-30",
+            "date_of_service": "2025-06-20",
+            "member_eligible_at_service": True,
+            "line_items": items,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["line_summaries"]) == 12
+    # Total checks = claim-level + line-level * 12
+    claim_checks = [c for c in data["checks"] if c["line_number"] is None]
+    line_checks = [c for c in data["checks"] if c["line_number"] is not None]
+    assert len(claim_checks) + len(line_checks) == len(data["checks"])
+    assert len(line_checks) > len(claim_checks)  # many more line checks at 12 lines
+
+
+# ---------- 11. test_line_item_limit_configurable ----------
+
+def test_line_item_limit_configurable():
+    """MAX_LINE_ITEMS_PER_CLAIM propagates to validation without code changes."""
+    import src.config as config
+    import src.main as main_module
+
+    original = config.MAX_LINE_ITEMS_PER_CLAIM
+    try:
+        # Temporarily lower the limit to 3
+        config.MAX_LINE_ITEMS_PER_CLAIM = 3
+        # Reload the reference in main (it imports at module level)
+        main_module.MAX_LINE_ITEMS_PER_CLAIM = 3
+
+        header = (
+            "patient_first_name,patient_last_name,date_of_birth,date_of_service,"
+            "payer,member_id,plan_type,cpt_code,icd_code\n"
+        )
+        row_template = "Config,Test,1990-01-01,2025-01-01,TestPayer,CT999,PPO,{cpt},J06.9\n"
+        # 4 rows should exceed the limit of 3
+        rows = "".join(row_template.format(cpt=f"9921{i}") for i in range(4))
+        csv_content = header + rows
+
+        file = io.BytesIO(csv_content.encode("utf-8"))
+        resp = client.post(
+            "/api/claim-readiness/upload",
+            files={"file": ("config_test.csv", file, "text/csv")},
+        )
+        assert resp.status_code == 400
+        detail = resp.json()["detail"]
+        assert "4 service lines" in detail
+        assert "maximum of 3" in detail
+    finally:
+        # Restore original limit
+        config.MAX_LINE_ITEMS_PER_CLAIM = original
+        main_module.MAX_LINE_ITEMS_PER_CLAIM = original

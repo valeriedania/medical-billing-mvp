@@ -6,6 +6,8 @@ import ClaimSummaryPanel from "./ClaimSummaryPanel";
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
+const MAX_LINE_ITEMS = 50; // matches backend config.MAX_LINE_ITEMS_PER_CLAIM
+
 export default function Home() {
   const [patientName, setPatientName] = useState("");
   const [patientDob, setPatientDob] = useState("");
@@ -220,7 +222,7 @@ export default function Home() {
   };
 
   const addLineItem = () => {
-    if (lineItems.length >= 6) return;
+    if (lineItems.length >= MAX_LINE_ITEMS) return;
     setLineItems(prev => [...prev, {
       lineNumber: prev.length + 1, cptCode: "", modifier: "", icdCode: "", diagnosisPointer: "",
       serviceCovered: false, nonCoveredCharges: false, inNetwork: false,
@@ -1196,7 +1198,7 @@ export default function Home() {
                     </div>
                   );
                 })}
-                {lineItems.length < 6 ? (
+                {lineItems.length < MAX_LINE_ITEMS ? (
                   <button type="button" className="add-line-btn" onClick={addLineItem}>+ Add Line Item</button>
                 ) : null}
               </div>

@@ -1,8 +1,9 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, model_validator
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Set, Tuple
 from enum import Enum
+import re
 from uuid import uuid4
 from datetime import date, datetime
 import csv
@@ -74,25 +75,13 @@ class Insurance(InsuranceCreate):
     id: str
 
 
-class RuleStatus(str, Enum):
-    PASS = "pass"
-    FAIL = "fail"
-
-
-class RuleSeverity(str, Enum):
-    WARNING = "warning"
-    BLOCKER = "blocker"
-
-
-class RuleResult(BaseModel):
-    code: str
-    message: str
-    fix_guidance: str
-    help_link: Optional[str] = None
-    rule_name: str
-    status: RuleStatus
-    severity: RuleSeverity
+class CheckResult(BaseModel):
+    check_name: str
+    description: str
+    passed: bool
+    priority: str  # "high" or "warning"
     line_number: Optional[int] = None
+    fix_suggestion: str
 
 
 class LineItem(BaseModel):
@@ -101,7 +90,6 @@ class LineItem(BaseModel):
     modifier: Optional[str] = None
     icd_code: Optional[str] = None
     diagnosis_pointer: Optional[str] = None
-    member_eligible: bool = False
     service_covered: bool = False
     non_covered_charges: bool = False
     in_network: bool = False
@@ -118,6 +106,7 @@ class ReadinessRequest(BaseModel):
     patient_state: Optional[str] = None
     patient_zip: Optional[str] = None
     patient_phone: Optional[str] = None
+    member_eligible_at_service: Optional[bool] = None
     ordering_provider_name: Optional[str] = None
     ordering_provider_npi: Optional[str] = None
     clia_number: Optional[str] = None
@@ -143,11 +132,13 @@ class ReadinessRequest(BaseModel):
                 "modifier": data.pop("modifier", None),
                 "icd_code": data.pop("icd_code", None),
                 "diagnosis_pointer": data.pop("diagnosis_pointer", None),
-                "member_eligible": data.pop("member_eligible_at_service", None) or False,
                 "service_covered": data.pop("benefit_covered", None) or False,
                 "non_covered_charges": data.pop("non_covered_charges", None) or False,
                 "in_network": data.pop("in_network_provider", None) or False,
             }
+            # Keep member_eligible_at_service at claim level
+            if "member_eligible_at_service" not in data:
+                data["member_eligible_at_service"] = None
             data["line_items"] = [item]
         return data
 
@@ -155,7 +146,7 @@ class ReadinessRequest(BaseModel):
 class ReadinessResponse(BaseModel):
     readiness_status: str
     denial_risk: str
-    rules: List[RuleResult]
+    checks: List[CheckResult]
     line_summaries: List[dict] = []
 
 
@@ -178,76 +169,60 @@ class FeedbackRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = None
 
 
-def rule_help_link(rule_name: str) -> Optional[str]:
-    help_links = {
-        "cpt_supported_by_diagnosis": "https://www.cms.gov/medicare-coverage-database/",
-        "diagnosis_procedure_match": "https://www.cms.gov/medicare-coverage-database/",
-    }
-    return help_links.get(rule_name)
+FIX_SUGGESTIONS = {
+    "patient_first_name_present": "Enter the patient's first name.",
+    "patient_last_name_present": "Enter the patient's last name.",
+    "patient_dob_present": "Add the patient's date of birth.",
+    "patient_address_present": "Add the patient's street address.",
+    "date_of_service_present": "Enter a valid date of service (YYYY-MM-DD or MM/DD/YYYY).",
+    "payer_present": "Enter the insurance payer name.",
+    "member_id_present": "Enter the insurance member ID.",
+    "provider_name_present": "Add the ordering/referring provider name.",
+    "provider_npi_present": "Add the ordering/referring provider NPI.",
+    "subscriber_name_present": "Confirm subscriber name matches the insurance record.",
+    "subscriber_member_id_present": "Add the subscriber member ID from the insurance card.",
+    "payer_id_present": "Enter the payer ID for claim routing.",
+    "duplicate_claim": "Confirm this is not a duplicate submission before re-sending.",
+    "member_eligible_at_service": "Verify eligibility for the date of service.",
+    "cpt_code_present": "Enter a valid 5-digit CPT code.",
+    "cpt_code_valid_format": "CPT code must be exactly 5 numeric digits (e.g. 99213).",
+    "modifier_valid_format": "Modifier must be alphanumeric characters only (e.g. 25, TC).",
+    "icd_code_present": "Enter the ICD-10 diagnosis code.",
+    "icd_code_valid_format": "ICD-10 must be a letter followed by 2-6 digits/characters (e.g. J06.9).",
+    "diagnosis_pointer_present": "Add the diagnosis pointer linking this line to the ICD-10 code.",
+    "diagnosis_pointer_valid": "Diagnosis pointer must reference a valid ICD-10 code on this claim.",
+    "service_covered": "Confirm the service is covered under the patient's plan.",
+    "non_covered_charges": "Review non-covered charges or split them into a patient-responsible bill.",
+    "in_network_provider": "Confirm the provider is in-network or update billing provider information.",
+}
+
+# Format validation patterns
+CPT_PATTERN = re.compile(r"^\d{5}$")
+ICD10_PATTERN = re.compile(r"^[A-Za-z]\d{2}(\.\d{1,4})?$")
+MODIFIER_PATTERN = re.compile(r"^[A-Za-z0-9]+$")
 
 
-def rule_fix_guidance(rule_name: str, status: RuleStatus) -> str:
-    if status == RuleStatus.PASS:
-        return "No action needed."
-    guidance = {
-        "member_eligible_at_service": "Verify eligibility for the date of service and update the claim if coverage is inactive.",
-        "benefit_covered": "Confirm the service is covered under the patient's plan or obtain prior authorization.",
-        "non_covered_charges": "Remove non-covered charges or split them into a patient-responsible bill.",
-        "in_network_provider": "Confirm the provider is in-network or update the billing provider information.",
-        "ordering_provider_name_present": "Add the ordering/referring provider name before submission.",
-        "ordering_provider_npi_present": "Add the ordering/referring provider NPI.",
-        "clia_number_present": "Add a valid CLIA number for lab services.",
-        "fee_schedule_ok": "Review charge amounts against the fee schedule or contract rates.",
-        "diagnosis_procedure_match": "Ensure diagnosis supports the procedure per LCD/NCD guidance.",
-        "cpt_supported_by_diagnosis": "Update diagnosis or CPT to match medical necessity requirements.",
-        "ndc_number_present": "Add a valid NDC number for the drug or supply.",
-        "subscriber_name_present": "Confirm subscriber name matches the insurance record.",
-        "subscriber_member_id_present": "Add the subscriber member ID from the insurance card.",
-        "other_subscriber_member_id_present": "Add the secondary subscriber ID if applicable.",
-        "duplicate_claim": "Confirm this is not a duplicate submission before re-sending.",
-        "payer_routing_valid": "Verify the claim is routed to the correct payer ID.",
-        "plan_valid": "Update plan information so it matches the payer record.",
-        "date_of_service_present": "Enter the date of service.",
-        "cpt_code_present": "Enter the CPT code for the billed service.",
-        "modifier_present": "Add the applicable modifier for this service line.",
-        "diagnosis_pointer_present": "Add the diagnosis pointer linking this line to the ICD-10 code.",
-        "icd_code_present": "Enter the ICD-10 diagnosis code.",
-        "member_id_present": "Enter the insurance member ID.",
-        "plan_type_present": "Select the plan type.",
-        "patient_exists": "Create or link the patient record before submission.",
-        "insurance_exists": "Create or link the insurance record before submission.",
-        "patient_dob_present": "Add the patient's date of birth.",
-        "patient_address_present": "Add the patient's street address.",
-        "patient_city_present": "Add the patient's city.",
-        "patient_state_present": "Select the patient's state.",
-        "patient_zip_present": "Enter a 5-digit ZIP code.",
-        "patient_phone_present": "Add the patient's phone number if available.",
-    }
-    return guidance.get(rule_name, "Review the claim details and update the missing information.")
-
-
-def build_rule(
-    rule_name: str,
-    status: RuleStatus,
-    severity: RuleSeverity,
-    message: str,
+def build_check(
+    check_name: str,
+    passed: bool,
+    priority: str,
+    description: str,
     line_number: Optional[int] = None,
-) -> RuleResult:
-    return RuleResult(
-        code=rule_name.upper(),
-        message=message,
-        fix_guidance=rule_fix_guidance(rule_name, status),
-        help_link=rule_help_link(rule_name),
-        rule_name=rule_name,
-        status=status,
-        severity=severity,
+) -> CheckResult:
+    return CheckResult(
+        check_name=check_name,
+        description=description,
+        passed=passed,
+        priority=priority,
         line_number=line_number,
+        fix_suggestion="No action needed." if passed else FIX_SUGGESTIONS.get(check_name, "Review and update the claim details."),
     )
 
 
 # In-memory storage for MVP
 patients_store: Dict[str, Patient] = {}
 insurance_store: Dict[str, Insurance] = {}
+submitted_claims: Set[Tuple[str, str, str]] = set()  # (patient_name_lower, dos, payer_lower)
 def append_log(filename: str, payload: Dict) -> None:
     path = os.path.join(LOGS_DIR, filename)
     with open(path, "a", encoding="utf-8") as handle:
@@ -397,51 +372,66 @@ async def create_insurance(payload: InsuranceCreate) -> Insurance:
     return insurance
 
 
-def check_line_item(item: LineItem) -> List[RuleResult]:
+def check_line_item(item: LineItem, all_icd_codes: List[Optional[str]]) -> List[CheckResult]:
     """Run line-level validation checks for a single line item."""
     ln = item.line_number
-    results: List[RuleResult] = []
-    prefix = f"Line {ln}: " if ln else ""
+    results: List[CheckResult] = []
+    prefix = f"Line {ln}: "
 
-    if item.cpt_code:
-        results.append(build_rule("cpt_code_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}CPT code captured.", line_number=ln))
-    else:
-        results.append(build_rule("cpt_code_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}CPT code is missing.", line_number=ln))
+    # CPT code present
+    has_cpt = bool(item.cpt_code and item.cpt_code.strip())
+    results.append(build_check("cpt_code_present", has_cpt, "high",
+        f"{prefix}CPT code captured." if has_cpt else f"{prefix}CPT code is missing.", line_number=ln))
 
-    if item.modifier:
-        results.append(build_rule("modifier_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}Modifier captured.", line_number=ln))
-    else:
-        results.append(build_rule("modifier_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}Modifier is missing.", line_number=ln))
+    # CPT code valid format (5 digits)
+    if has_cpt:
+        cpt_valid = bool(CPT_PATTERN.match(item.cpt_code.strip()))
+        results.append(build_check("cpt_code_valid_format", cpt_valid, "warning",
+            f"{prefix}CPT code format is valid." if cpt_valid else f"{prefix}CPT code must be 5 numeric digits.", line_number=ln))
 
-    if item.icd_code:
-        results.append(build_rule("icd_code_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}ICD-10 code captured.", line_number=ln))
-    else:
-        results.append(build_rule("icd_code_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}ICD-10 code is missing.", line_number=ln))
+    # Modifier valid format (alphanumeric chars, only checked if present)
+    if item.modifier and item.modifier.strip():
+        mod_valid = bool(MODIFIER_PATTERN.match(item.modifier.strip()))
+        results.append(build_check("modifier_valid_format", mod_valid, "warning",
+            f"{prefix}Modifier format is valid." if mod_valid else f"{prefix}Modifier must be alphanumeric characters only.", line_number=ln))
 
-    if item.diagnosis_pointer:
-        results.append(build_rule("diagnosis_pointer_present", RuleStatus.PASS, RuleSeverity.WARNING, f"{prefix}Diagnosis pointer captured.", line_number=ln))
-    else:
-        results.append(build_rule("diagnosis_pointer_present", RuleStatus.FAIL, RuleSeverity.WARNING, f"{prefix}Diagnosis pointer is missing.", line_number=ln))
+    # ICD-10 code present
+    has_icd = bool(item.icd_code and item.icd_code.strip())
+    results.append(build_check("icd_code_present", has_icd, "high",
+        f"{prefix}ICD-10 code captured." if has_icd else f"{prefix}ICD-10 code is missing.", line_number=ln))
 
-    if item.member_eligible:
-        results.append(build_rule("member_eligible_at_service", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}Member is eligible at time of service.", line_number=ln))
-    else:
-        results.append(build_rule("member_eligible_at_service", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Member eligibility at time of service is missing or failed.", line_number=ln))
+    # ICD-10 code valid format
+    if has_icd:
+        icd_valid = bool(ICD10_PATTERN.match(item.icd_code.strip()))
+        results.append(build_check("icd_code_valid_format", icd_valid, "warning",
+            f"{prefix}ICD-10 code format is valid." if icd_valid else f"{prefix}ICD-10 code format is invalid (expected letter + digits, e.g. J06.9).", line_number=ln))
 
-    if item.service_covered:
-        results.append(build_rule("benefit_covered", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}Service is covered under the benefit plan.", line_number=ln))
-    else:
-        results.append(build_rule("benefit_covered", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Service coverage under the benefit plan is missing or failed.", line_number=ln))
+    # Diagnosis pointer present
+    has_pointer = bool(item.diagnosis_pointer and item.diagnosis_pointer.strip())
+    results.append(build_check("diagnosis_pointer_present", has_pointer, "warning",
+        f"{prefix}Diagnosis pointer captured." if has_pointer else f"{prefix}Diagnosis pointer is missing.", line_number=ln))
 
-    if item.non_covered_charges is False:
-        results.append(build_rule("non_covered_charges", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}No non-covered charges detected.", line_number=ln))
-    else:
-        results.append(build_rule("non_covered_charges", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Non-covered charges are present or not verified.", line_number=ln))
+    # Diagnosis pointer references a valid ICD-10 on this claim
+    if has_pointer:
+        pointer_val = item.diagnosis_pointer.strip().upper()
+        pointer_idx = ord(pointer_val[0]) - ord("A") if len(pointer_val) == 1 and pointer_val.isalpha() else -1
+        valid_icd_codes = [c for c in all_icd_codes if c and c.strip()]
+        pointer_valid = 0 <= pointer_idx < len(valid_icd_codes)
+        results.append(build_check("diagnosis_pointer_valid", pointer_valid, "warning",
+            f"{prefix}Diagnosis pointer references a valid ICD-10." if pointer_valid else f"{prefix}Diagnosis pointer does not reference a valid ICD-10 on this claim.", line_number=ln))
 
-    if item.in_network:
-        results.append(build_rule("in_network_provider", RuleStatus.PASS, RuleSeverity.BLOCKER, f"{prefix}Services provided by network/primary care providers.", line_number=ln))
-    else:
-        results.append(build_rule("in_network_provider", RuleStatus.FAIL, RuleSeverity.BLOCKER, f"{prefix}Network/primary care provider requirement not verified.", line_number=ln))
+    # Service covered by benefit plan
+    results.append(build_check("service_covered", item.service_covered, "high",
+        f"{prefix}Service is covered under the benefit plan." if item.service_covered else f"{prefix}Service coverage not verified.", line_number=ln))
+
+    # Non-covered charges (warning if checked/present)
+    no_non_covered = not item.non_covered_charges
+    results.append(build_check("non_covered_charges", no_non_covered, "warning",
+        f"{prefix}No non-covered charges." if no_non_covered else f"{prefix}Non-covered charges are present.", line_number=ln))
+
+    # In-network provider
+    results.append(build_check("in_network_provider", item.in_network, "high",
+        f"{prefix}In-network provider verified." if item.in_network else f"{prefix}In-network provider not verified.", line_number=ln))
 
     return results
 
@@ -449,517 +439,101 @@ def check_line_item(item: LineItem) -> List[RuleResult]:
 # --- Feature 4: Claim Readiness Check ---
 @app.post("/api/claim-readiness", response_model=ReadinessResponse)
 async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
-    rules: List[RuleResult] = []
+    checks: List[CheckResult] = []
 
+    # --- Claim-level checks ---
     patient = patients_store.get(payload.patient_id)
-    if patient:
-        rules.append(
-            build_rule(
-                rule_name="patient_exists",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Patient record found.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="patient_exists",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Patient record is missing.",
-            )
-        )
+    patient_name = patient.name if patient else ""
+    name_parts = patient_name.strip().split() if patient_name else []
+    first_name = name_parts[0] if name_parts else ""
+    last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else ""
+
+    checks.append(build_check("patient_first_name_present", bool(first_name), "high",
+        "Patient first name captured." if first_name else "Patient first name is missing."))
+
+    checks.append(build_check("patient_last_name_present", bool(last_name), "high",
+        "Patient last name captured." if last_name else "Patient last name is missing."))
+
+    checks.append(build_check("patient_dob_present", bool(payload.patient_dob), "high",
+        "Date of birth captured." if payload.patient_dob else "Date of birth is required."))
+
+    checks.append(build_check("patient_address_present", bool(payload.patient_address and payload.patient_address.strip()), "warning",
+        "Patient address captured." if payload.patient_address and payload.patient_address.strip() else "Patient address is missing."))
+
+    checks.append(build_check("date_of_service_present", bool(payload.date_of_service), "high",
+        "Date of service captured." if payload.date_of_service else "Date of service is missing."))
 
     insurance = insurance_store.get(payload.insurance_id)
-    if insurance:
-        rules.append(
-            build_rule(
-                rule_name="insurance_exists",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Insurance record found.",
-            )
-        )
-        if insurance.member_id.strip():
-            rules.append(
-                build_rule(
-                    rule_name="member_id_present",
-                    status=RuleStatus.PASS,
-                    severity=RuleSeverity.BLOCKER,
-                    message="Member ID is present.",
-                )
-            )
-        else:
-            rules.append(
-                build_rule(
-                    rule_name="member_id_present",
-                    status=RuleStatus.FAIL,
-                    severity=RuleSeverity.BLOCKER,
-                    message="Member ID is missing.",
-                )
-            )
-        if insurance.plan_type.strip():
-            rules.append(
-                build_rule(
-                    rule_name="plan_type_present",
-                    status=RuleStatus.PASS,
-                    severity=RuleSeverity.WARNING,
-                    message="Plan type is present.",
-                )
-            )
-        else:
-            rules.append(
-                build_rule(
-                    rule_name="plan_type_present",
-                    status=RuleStatus.FAIL,
-                    severity=RuleSeverity.WARNING,
-                    message="Plan type is missing.",
-                )
-            )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="insurance_exists",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Insurance record is missing.",
-            )
-        )
+    payer_name = insurance.payer if insurance else ""
+    member_id = insurance.member_id if insurance else ""
 
-    # --- Line-level checks (run per line item) ---
+    checks.append(build_check("payer_present", bool(payer_name and payer_name.strip()), "high",
+        "Payer captured." if payer_name and payer_name.strip() else "Payer is missing."))
+
+    checks.append(build_check("member_id_present", bool(member_id and member_id.strip()), "high",
+        "Member ID captured." if member_id and member_id.strip() else "Member ID is missing."))
+
+    checks.append(build_check("provider_name_present", bool(payload.ordering_provider_name and payload.ordering_provider_name.strip()), "warning",
+        "Provider name captured." if payload.ordering_provider_name and payload.ordering_provider_name.strip() else "Provider name is missing."))
+
+    checks.append(build_check("provider_npi_present", bool(payload.ordering_provider_npi and payload.ordering_provider_npi.strip()), "warning",
+        "Provider NPI captured." if payload.ordering_provider_npi and payload.ordering_provider_npi.strip() else "Provider NPI is missing."))
+
+    checks.append(build_check("subscriber_name_present", bool(payload.subscriber_name and payload.subscriber_name.strip()), "warning",
+        "Subscriber name captured." if payload.subscriber_name and payload.subscriber_name.strip() else "Subscriber name is missing."))
+
+    checks.append(build_check("subscriber_member_id_present", bool(payload.subscriber_member_id and payload.subscriber_member_id.strip()), "warning",
+        "Subscriber member ID captured." if payload.subscriber_member_id and payload.subscriber_member_id.strip() else "Subscriber member ID is missing."))
+
+    checks.append(build_check("payer_id_present", bool(payload.payer_id and payload.payer_id.strip()), "warning",
+        "Payer ID captured." if payload.payer_id and payload.payer_id.strip() else "Payer ID is missing."))
+
+    # Duplicate claim detection
+    dos_str = str(payload.date_of_service) if payload.date_of_service else ""
+    claim_key = (patient_name.lower().strip(), dos_str, payer_name.lower().strip())
+    is_duplicate = claim_key in submitted_claims and all(claim_key)
+    if all(claim_key):
+        submitted_claims.add(claim_key)
+    checks.append(build_check("duplicate_claim", not is_duplicate, "high",
+        "No duplicate claim detected." if not is_duplicate else "Likely duplicate claim detected (same patient, date of service, and payer)."))
+
+    # Member eligibility at time of service (claim-level)
+    checks.append(build_check("member_eligible_at_service", payload.member_eligible_at_service is True, "high",
+        "Member is eligible at time of service." if payload.member_eligible_at_service is True else "Member eligibility not verified."))
+
+    # --- Line-level checks ---
     items = payload.line_items or [LineItem(line_number=1)]
+    all_icd_codes = [item.icd_code for item in items]
     for item in items:
-        rules.extend(check_line_item(item))
+        checks.extend(check_line_item(item, all_icd_codes))
 
-    if payload.patient_dob:
-        rules.append(
-            build_rule(
-                rule_name="patient_dob_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Date of birth captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="patient_dob_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Date of birth is required",
-            )
-        )
+    # --- Sort: high priority first, then by line_number (None first, then ascending) ---
+    priority_order = {"high": 0, "warning": 1}
+    checks.sort(key=lambda c: (
+        priority_order.get(c.priority, 2),
+        0 if c.line_number is None else 1,
+        c.line_number or 0,
+    ))
 
-    if payload.date_of_service:
-        rules.append(
-            build_rule(
-                rule_name="date_of_service_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Date of service captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="date_of_service_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Date of service is missing.",
-            )
-        )
-
-    # Provider information (blockers)
-    if payload.ordering_provider_name:
-        rules.append(
-            build_rule(
-                rule_name="ordering_provider_name_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Ordering/referring provider name captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="ordering_provider_name_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Ordering/referring provider name is missing.",
-            )
-        )
-
-    if payload.ordering_provider_npi:
-        rules.append(
-            build_rule(
-                rule_name="ordering_provider_npi_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Ordering/referring provider NPI captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="ordering_provider_npi_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Ordering/referring provider NPI is missing.",
-            )
-        )
-
-    if payload.clia_number:
-        rules.append(
-            build_rule(
-                rule_name="clia_number_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="CLIA number captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="clia_number_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="CLIA number is missing or invalid.",
-            )
-        )
-
-    # Coding & medical necessity (warnings)
-    if payload.fee_schedule_ok is True:
-        rules.append(
-            build_rule(
-                rule_name="fee_schedule_ok",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Charge is within the fee schedule/allowable amount.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="fee_schedule_ok",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Charge exceeds fee schedule or is not verified.",
-            )
-        )
-
-    if payload.diagnosis_procedure_match is True:
-        rules.append(
-            build_rule(
-                rule_name="diagnosis_procedure_match",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Diagnosis–procedure relationship validated.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="diagnosis_procedure_match",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Diagnosis–procedure relationship is missing or failed.",
-            )
-        )
-
-    if payload.cpt_supported_by_diagnosis is True:
-        rules.append(
-            build_rule(
-                rule_name="cpt_supported_by_diagnosis",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="CPT code is supported by the diagnosis.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="cpt_supported_by_diagnosis",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="CPT code support by diagnosis is missing or failed.",
-            )
-        )
-
-    # Drug & supply coding (blockers)
-    if payload.ndc_number:
-        rules.append(
-            build_rule(
-                rule_name="ndc_number_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="NDC number captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="ndc_number_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="NDC number is missing or invalid.",
-            )
-        )
-
-    # Subscriber / patient data (warnings)
-    if payload.subscriber_name:
-        rules.append(
-            build_rule(
-                rule_name="subscriber_name_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Subscriber name captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="subscriber_name_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Subscriber name is missing or invalid.",
-            )
-        )
-
-    if payload.subscriber_member_id:
-        rules.append(
-            build_rule(
-                rule_name="subscriber_member_id_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Subscriber member ID captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="subscriber_member_id_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Subscriber member ID is missing or invalid.",
-            )
-        )
-
-    if payload.other_subscriber_member_id:
-        rules.append(
-            build_rule(
-                rule_name="other_subscriber_member_id_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Other subscriber member ID captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="other_subscriber_member_id_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Other subscriber member ID is missing or invalid.",
-            )
-        )
-
-    # Duplicate & payer routing (blockers)
-    if payload.duplicate_claim is False:
-        rules.append(
-            build_rule(
-                rule_name="duplicate_claim",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="No duplicate claim detected.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="duplicate_claim",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Exact duplicate claim detected or not verified.",
-            )
-        )
-
-    if payload.payer_id:
-        rules.append(
-            build_rule(
-                rule_name="payer_routing_valid",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Payer routing information captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="payer_routing_valid",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Claim payer is missing or invalid.",
-            )
-        )
-
-    if payload.patient_address:
-        rules.append(
-            build_rule(
-                rule_name="patient_address_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Patient address captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="patient_address_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Address line 1 is required",
-            )
-        )
-
-    if payload.patient_city:
-        rules.append(
-            build_rule(
-                rule_name="patient_city_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Patient city captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="patient_city_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="City is required",
-            )
-        )
-
-    if payload.patient_state:
-        rules.append(
-            build_rule(
-                rule_name="patient_state_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Patient state captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="patient_state_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="State is required",
-            )
-        )
-
-    if payload.patient_zip:
-        zip_value = payload.patient_zip.strip()
-        zip_valid = zip_value.isdigit() and len(zip_value) == 5
-    else:
-        zip_valid = False
-
-    if zip_valid:
-        rules.append(
-            build_rule(
-                rule_name="patient_zip_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Patient ZIP captured.",
-            )
-        )
-    else:
-        message = (
-            "ZIP code is required"
-            if not payload.patient_zip
-            else "ZIP code must be 5 digits"
-        )
-        rules.append(
-            build_rule(
-                rule_name="patient_zip_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message=message,
-            )
-        )
-
-    if payload.patient_phone:
-        rules.append(
-            build_rule(
-                rule_name="patient_phone_present",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.WARNING,
-                message="Patient phone captured.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="patient_phone_present",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.WARNING,
-                message="Missing phone number may delay processing",
-            )
-        )
-
-    if payload.plan_valid is True:
-        rules.append(
-            build_rule(
-                rule_name="plan_valid",
-                status=RuleStatus.PASS,
-                severity=RuleSeverity.BLOCKER,
-                message="Plan information is valid.",
-            )
-        )
-    else:
-        rules.append(
-            build_rule(
-                rule_name="plan_valid",
-                status=RuleStatus.FAIL,
-                severity=RuleSeverity.BLOCKER,
-                message="Plan information is missing or invalid.",
-            )
-        )
-
-    has_blocker_fail = any(
-        rule.status == RuleStatus.FAIL and rule.severity == RuleSeverity.BLOCKER
-        for rule in rules
-    )
-    has_warning_fail = any(
-        rule.status == RuleStatus.FAIL and rule.severity == RuleSeverity.WARNING
-        for rule in rules
-    )
-
-    if has_blocker_fail:
-        denial_risk = "High"
-        readiness_status = "Not Ready"
-    elif has_warning_fail:
-        denial_risk = "Medium"
-        readiness_status = "Ready with Warnings"
-    else:
-        denial_risk = "Low"
-        readiness_status = "Ready"
+    # --- Verdict ---
+    high_priority_errors = [c for c in checks if not c.passed and c.priority == "high"]
+    warning_errors = [c for c in checks if not c.passed and c.priority == "warning"]
+    readiness_status = "Not Ready" if high_priority_errors else "Ready"
+    denial_risk = "High" if high_priority_errors else ("Medium" if warning_errors else "Low")
 
     # Build line summaries
     line_summaries = []
     for item in items:
         ln = item.line_number
-        line_rules = [r for r in rules if r.line_number == ln]
-        if any(r.status == RuleStatus.FAIL and r.severity == RuleSeverity.BLOCKER for r in line_rules):
-            line_status = "error"
-        elif any(r.status == RuleStatus.FAIL for r in line_rules):
-            line_status = "warning"
-        elif all(r.status == RuleStatus.PASS for r in line_rules):
-            line_status = "pass"
-        else:
+        line_checks = [c for c in checks if c.line_number == ln]
+        if not item.cpt_code or not item.cpt_code.strip():
             line_status = "incomplete"
+        elif any(not c.passed and c.priority == "high" for c in line_checks):
+            line_status = "error"
+        elif any(not c.passed for c in line_checks):
+            line_status = "warning"
+        else:
+            line_status = "pass"
         line_summaries.append({
             "line_number": ln,
             "cpt_code": item.cpt_code,
@@ -969,7 +543,7 @@ async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
     return ReadinessResponse(
         readiness_status=readiness_status,
         denial_risk=denial_risk,
-        rules=rules,
+        checks=checks,
         line_summaries=line_summaries,
     )
 
@@ -1001,24 +575,41 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
     # Resolve all rows
     resolved_rows = [resolve_row(r) for r in rows]
 
-    # Group rows by (patient_name, date_of_service, payer) — each group = one claim
+    # Group rows by (last_name, first_name, date_of_service, payer)
     groups: Dict[str, List[Dict[str, str]]] = {}
     for r in resolved_rows:
-        key = (
-            (r.get("patient_name") or "").strip().lower(),
-            (r.get("date_of_service") or "").strip().lower(),
-            (r.get("payer") or "").strip().lower(),
-        )
-        groups.setdefault(str(key), []).append(r)
+        patient_name = (r.get("patient_name") or "").strip()
+        parts = patient_name.split() if patient_name else []
+        fn = parts[0].lower() if parts else ""
+        ln_name = " ".join(parts[1:]).lower() if len(parts) > 1 else ""
+        # Also check explicit first/last name columns
+        fn = (r.get("patient_first_name") or "").strip().lower() or fn
+        ln_name = (r.get("patient_last_name") or "").strip().lower() or ln_name
+        dos = (r.get("date_of_service") or "").strip().lower()
+        payer_val = (r.get("payer") or "").strip().lower()
+        # If grouping key fields are missing, treat as own single-line claim
+        if not fn and not ln_name and not dos and not payer_val:
+            key = f"__ungrouped_{id(r)}"
+        else:
+            key = f"{ln_name}|{fn}|{dos}|{payer_val}"
+        groups.setdefault(key, []).append(r)
 
     # Use the first group for this endpoint (single-claim upload)
     first_key = next(iter(groups))
     group_rows = groups[first_key]
 
     if len(group_rows) > 6:
+        row0 = group_rows[0]
+        fn_display = (row0.get("patient_first_name") or "").strip()
+        ln_display = (row0.get("patient_last_name") or "").strip()
+        if not fn_display and not ln_display:
+            name_parts = (row0.get("patient_name") or "").strip().split()
+            fn_display = name_parts[0] if name_parts else ""
+            ln_display = " ".join(name_parts[1:]) if len(name_parts) > 1 else ""
+        dos_display = (row0.get("date_of_service") or "").strip()
         raise HTTPException(
             status_code=400,
-            detail="A CMS-1500 claim supports a maximum of 6 service line items.",
+            detail=f"Claim for {fn_display} {ln_display} on {dos_display} has {len(group_rows)} service lines. CMS-1500 supports a maximum of 6.",
         )
 
     # Build line items from grouped rows
@@ -1030,7 +621,6 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
             modifier=r.get("modifier") or None,
             icd_code=r.get("icd_code") or None,
             diagnosis_pointer=r.get("diagnosis_pointer") or None,
-            member_eligible=parse_bool(r.get("member_eligible_at_service")) or False,
             service_covered=parse_bool(r.get("benefit_covered")) or False,
             non_covered_charges=parse_bool(r.get("non_covered_charges")) or False,
             in_network=parse_bool(r.get("in_network_provider")) or False,
@@ -1061,23 +651,12 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
         date_of_service=parse_date(row.get("date_of_service")),
         line_items=line_items,
         patient_address=row.get("patient_address") or None,
-        patient_city=row.get("patient_city") or None,
-        patient_state=row.get("patient_state") or None,
-        patient_zip=row.get("patient_zip") or None,
-        patient_phone=row.get("patient_phone") or None,
+        member_eligible_at_service=parse_bool(row.get("member_eligible_at_service")),
         ordering_provider_name=row.get("ordering_provider_name") or None,
         ordering_provider_npi=row.get("ordering_provider_npi") or None,
-        clia_number=row.get("clia_number") or None,
-        fee_schedule_ok=parse_bool(row.get("fee_schedule_ok")),
-        diagnosis_procedure_match=parse_bool(row.get("diagnosis_procedure_match")),
-        cpt_supported_by_diagnosis=parse_bool(row.get("cpt_supported_by_diagnosis")),
-        ndc_number=row.get("ndc_number") or None,
         subscriber_name=row.get("subscriber_name") or None,
         subscriber_member_id=row.get("subscriber_member_id") or None,
-        other_subscriber_member_id=row.get("other_subscriber_member_id") or None,
         payer_id=row.get("payer_id") or None,
-        plan_valid=parse_bool(row.get("plan_valid")),
-        duplicate_claim=parse_bool(row.get("duplicate_claim")),
     )
 
     readiness = await claim_readiness_check(readiness_request)

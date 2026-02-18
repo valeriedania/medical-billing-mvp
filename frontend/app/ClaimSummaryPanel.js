@@ -18,16 +18,16 @@ export default function ClaimSummaryPanel({
   followUpUpdatedAt,
   errorMessage,
 }) {
-  const failedItems = checklist.filter((item) => item.status === "fail");
+  const failedItems = checklist.filter((c) => !c.passed);
   const sortedErrors = [
-    ...failedItems.filter((item) => item.severity === "blocker"),
-    ...failedItems.filter((item) => item.severity !== "blocker"),
+    ...failedItems.filter((c) => c.priority === "high"),
+    ...failedItems.filter((c) => c.priority !== "high"),
   ];
   const visibleErrors = showAllErrors ? sortedErrors : sortedErrors.slice(0, 3);
   const hiddenCount = Math.max(0, sortedErrors.length - visibleErrors.length);
 
-  const claimLevelItems = checklist.filter((item) => !item.lineNumber);
-  const lineNumbers = [...new Set(checklist.filter((item) => item.lineNumber).map((item) => item.lineNumber))].sort((a, b) => a - b);
+  const claimLevelItems = checklist.filter((c) => !c.lineNumber);
+  const lineNumbers = [...new Set(checklist.filter((c) => c.lineNumber).map((c) => c.lineNumber))].sort((a, b) => a - b);
 
   return (
     <div className="summary-panel-inner">
@@ -35,18 +35,10 @@ export default function ClaimSummaryPanel({
       <div className="summary-status-card">
         <div
           className={`summary-pill ${
-            verdict === "not_ready"
-              ? "pill-not-ready"
-              : verdict === "warning"
-              ? "pill-warning"
-              : "pill-ready"
+            verdict === "not_ready" ? "pill-not-ready" : "pill-ready"
           }`}
         >
-          {verdict === "not_ready"
-            ? "Not Ready"
-            : verdict === "warning"
-            ? "Ready with Warnings"
-            : "Ready"}
+          {verdict === "not_ready" ? "Not Ready" : "Ready"}
         </div>
 
         <div className="summary-metrics">
@@ -113,25 +105,14 @@ export default function ClaimSummaryPanel({
           {visibleErrors.map((item) => (
             <div key={item.id} className="error-block">
               <div className="error-row">
-                <p className="error-title">{item.message}</p>
-                {item.severity === "blocker" ? (
+                <p className="error-title">{item.description}</p>
+                {item.priority === "high" ? (
                   <span className="issue-priority">High Priority</span>
                 ) : null}
               </div>
-              <p className="error-guidance">{item.fixGuidance}</p>
+              <p className="error-guidance">{item.fixSuggestion}</p>
               <div className="error-actions">
-                {item.helpLink ? (
-                  <a
-                    className="error-link"
-                    href={item.helpLink}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Learn more
-                  </a>
-                ) : (
-                  <span className="error-link-muted">Learn more</span>
-                )}
+                <span className="error-link-muted">Learn more</span>
                 <button className="fix-now" type="button">
                   Fix Now
                 </button>
@@ -187,10 +168,10 @@ export default function ClaimSummaryPanel({
                   <ul className="checklist">
                     {claimLevelItems.map((item) => (
                       <li key={item.id} className="checklist-item">
-                        <span className={item.status === "pass" ? "status-icon pass" : item.severity === "blocker" ? "status-icon blocker" : "status-icon warn"}>
-                          {item.status === "pass" ? "\u2714" : "!"}
+                        <span className={item.passed ? "status-icon pass" : item.priority === "high" ? "status-icon blocker" : "status-icon warn"}>
+                          {item.passed ? "\u2714" : "!"}
                         </span>
-                        <span>{item.message}</span>
+                        <span>{item.description}</span>
                       </li>
                     ))}
                   </ul>
@@ -200,12 +181,12 @@ export default function ClaimSummaryPanel({
                 <div key={ln}>
                   <h3 className="checklist-group-header">Line {ln}</h3>
                   <ul className="checklist">
-                    {checklist.filter((item) => item.lineNumber === ln).map((item) => (
+                    {checklist.filter((c) => c.lineNumber === ln).map((item) => (
                       <li key={item.id} className="checklist-item">
-                        <span className={item.status === "pass" ? "status-icon pass" : item.severity === "blocker" ? "status-icon blocker" : "status-icon warn"}>
-                          {item.status === "pass" ? "\u2714" : "!"}
+                        <span className={item.passed ? "status-icon pass" : item.priority === "high" ? "status-icon blocker" : "status-icon warn"}>
+                          {item.passed ? "\u2714" : "!"}
                         </span>
-                        <span>{item.message}</span>
+                        <span>{item.description}</span>
                       </li>
                     ))}
                   </ul>

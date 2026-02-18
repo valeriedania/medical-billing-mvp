@@ -15,9 +15,10 @@ export default function Home() {
   const [dateOfService, setDateOfService] = useState("");
   const [lineItems, setLineItems] = useState([
     { lineNumber: 1, cptCode: "", modifier: "", icdCode: "", diagnosisPointer: "",
-      memberEligible: false, serviceCovered: false, nonCoveredCharges: false, inNetwork: false },
+      serviceCovered: false, nonCoveredCharges: false, inNetwork: false },
   ]);
   const [expandedLines, setExpandedLines] = useState([true]);
+  const [memberEligibleAtService, setMemberEligibleAtService] = useState(false);
   const [orderingProviderName, setOrderingProviderName] = useState("");
   const [orderingProviderNpi, setOrderingProviderNpi] = useState("");
   const [cliaNumber, setCliaNumber] = useState("");
@@ -100,60 +101,49 @@ export default function Home() {
     });
 
   const applyReadiness = (readiness) => {
-    const readinessRules = readiness.rules.map((rule, index) => ({
+    const checkItems = (readiness.checks || []).map((c, index) => ({
       id: index,
-      code: rule.code,
-      ruleName: rule.rule_name,
-      message: rule.message,
-      fixGuidance: rule.fix_guidance,
-      helpLink: rule.help_link,
-      status: rule.status,
-      severity: rule.severity,
-      lineNumber: rule.line_number || null,
+      checkName: c.check_name,
+      description: c.description,
+      passed: c.passed,
+      priority: c.priority,
+      lineNumber: c.line_number || null,
+      fixSuggestion: c.fix_suggestion,
     }));
     setDenialRisk(readiness.denial_risk);
-    setChecklist(readinessRules);
-    const hasBlocker = readinessRules.some(
-      (rule) => rule.status === "fail" && rule.severity === "blocker"
+    setChecklist(checkItems);
+    const hasHighFail = checkItems.some(
+      (c) => !c.passed && c.priority === "high"
     );
-    const hasWarnings = readinessRules.some(
-      (rule) => rule.status === "fail" && rule.severity === "warning"
-    );
-    setVerdict(hasBlocker ? "not_ready" : hasWarnings ? "warning" : "ready");
+    setVerdict(hasHighFail ? "not_ready" : "ready");
     setReadinessCheckedAt(formatTimestamp(Date.now()));
     const patientFieldMap = {
       patient_dob_present: "dob",
       patient_address_present: "address1",
-      patient_city_present: "city",
-      patient_state_present: "state",
-      patient_zip_present: "zip",
-      patient_phone_present: "phone",
     };
     const errors = {};
     const warnings = {};
-    readinessRules.forEach((rule) => {
-      const field = patientFieldMap[rule.ruleName];
-      if (!field || rule.status !== "fail") {
-        return;
-      }
-      if (rule.severity === "blocker") {
-        errors[field] = rule.message;
+    checkItems.forEach((c) => {
+      const field = patientFieldMap[c.checkName];
+      if (!field || c.passed) return;
+      if (c.priority === "high") {
+        errors[field] = c.description;
       } else {
-        warnings[field] = rule.message;
+        warnings[field] = c.description;
       }
     });
     setPatientIssues(errors);
     setPatientWarnings(warnings);
     setPatientBanner(Object.keys(errors).length ? "error" : "success");
     const insErrors = {};
-    readinessRules.forEach((rule) => {
-      if (rule.status !== "fail" || rule.lineNumber === null) return;
-      const ln = rule.lineNumber;
-      if (rule.code === "MODIFIER_PRESENT") {
-        insErrors[`modifier_${ln}`] = rule.message;
+    checkItems.forEach((c) => {
+      if (c.passed || c.lineNumber === null) return;
+      const ln = c.lineNumber;
+      if (c.checkName === "modifier_valid_format") {
+        insErrors[`modifier_${ln}`] = c.description;
       }
-      if (rule.code === "DIAGNOSIS_POINTER_PRESENT") {
-        insErrors[`diagnosisPointer_${ln}`] = rule.message;
+      if (c.checkName === "diagnosis_pointer_present") {
+        insErrors[`diagnosisPointer_${ln}`] = c.description;
       }
     });
     lineItems.forEach((item) => {
@@ -233,7 +223,7 @@ export default function Home() {
     if (lineItems.length >= 6) return;
     setLineItems(prev => [...prev, {
       lineNumber: prev.length + 1, cptCode: "", modifier: "", icdCode: "", diagnosisPointer: "",
-      memberEligible: false, serviceCovered: false, nonCoveredCharges: false, inNetwork: false,
+      serviceCovered: false, nonCoveredCharges: false, inNetwork: false,
     }]);
     setExpandedLines(prev => [...prev, true]);
   };
@@ -245,11 +235,11 @@ export default function Home() {
   };
 
   const getLineStatus = (lineNumber) => {
-    const lineRules = checklist.filter(r => r.lineNumber === lineNumber);
-    if (!lineRules.length) return null;
-    if (lineRules.some(r => r.status === "fail" && r.severity === "blocker")) return "error";
-    if (lineRules.some(r => r.status === "fail")) return "warning";
-    if (lineRules.every(r => r.status === "pass")) return "pass";
+    const lineChecks = checklist.filter(c => c.lineNumber === lineNumber);
+    if (!lineChecks.length) return null;
+    if (lineChecks.some(c => !c.passed && c.priority === "high")) return "error";
+    if (lineChecks.some(c => !c.passed)) return "warning";
+    if (lineChecks.every(c => c.passed)) return "pass";
     return "incomplete";
   };
 
@@ -263,21 +253,21 @@ export default function Home() {
 
   const readinessStats = (() => {
     const total = checklist.length || 0;
-    const passed = checklist.filter((item) => item.status === "pass").length;
+    const passed = checklist.filter((c) => c.passed).length;
     const readinessScore = total ? Math.round((passed / total) * 100) : 0;
     const highPriority = checklist.filter(
-      (item) => item.status === "fail" && item.severity === "blocker"
+      (c) => !c.passed && c.priority === "high"
     ).length;
     const warnings = checklist.filter(
-      (item) => item.status === "fail" && item.severity === "warning"
+      (c) => !c.passed && c.priority === "warning"
     ).length;
     return { readinessScore, highPriority, warnings };
   })();
 
   const checklistStats = (() => {
     const total = checklist.length;
-    const passed = checklist.filter((item) => item.status === "pass").length;
-    const failed = checklist.filter((item) => item.status === "fail").length;
+    const passed = checklist.filter((c) => c.passed).length;
+    const failed = checklist.filter((c) => !c.passed).length;
     return { total, passed, failed };
   })();
 
@@ -352,11 +342,11 @@ export default function Home() {
           modifier: item.modifier || null,
           icd_code: item.icdCode || null,
           diagnosis_pointer: item.diagnosisPointer || null,
-          member_eligible: item.memberEligible,
           service_covered: item.serviceCovered,
           non_covered_charges: item.nonCoveredCharges,
           in_network: item.inNetwork,
         })),
+        member_eligible_at_service: memberEligibleAtService,
         ordering_provider_name: orderingProviderName || null,
         ordering_provider_npi: orderingProviderNpi || null,
         clia_number: cliaNumber || null,
@@ -547,13 +537,15 @@ export default function Home() {
           modifier: li.modifier || "",
           icdCode: li.icd_code || "",
           diagnosisPointer: li.diagnosis_pointer || "",
-          memberEligible: li.member_eligible || false,
           serviceCovered: li.service_covered || false,
           nonCoveredCharges: li.non_covered_charges || false,
           inNetwork: li.in_network || false,
         }));
         setLineItems(items);
         setExpandedLines(items.map((_, i) => i === 0));
+      }
+      if (ri.member_eligible_at_service != null) {
+        setMemberEligibleAtService(ri.member_eligible_at_service);
       }
       if (ri.date_of_service) setDateOfService(ri.date_of_service);
       const parsed = buildParsedClaim(payload);
@@ -1103,6 +1095,12 @@ export default function Home() {
                     />
                   </label>
                 </div>
+                <div className="checkbox-grid" style={{ marginTop: 4 }}>
+                  <label className="checkbox-item">
+                    <input type="checkbox" checked={memberEligibleAtService} onChange={(e) => setMemberEligibleAtService(e.target.checked)} />
+                    Member eligible at time of service
+                  </label>
+                </div>
 
                 {lineItems.map((item, index) => {
                   const ln = item.lineNumber;
@@ -1175,10 +1173,6 @@ export default function Home() {
                             </label>
                           </div>
                           <div className="checkbox-grid">
-                            <label className="checkbox-item">
-                              <input type="checkbox" checked={item.memberEligible} onChange={(e) => updateLineItem(index, "memberEligible", e.target.checked)} />
-                              Member eligible at time of service
-                            </label>
                             <label className="checkbox-item">
                               <input type="checkbox" checked={item.serviceCovered} onChange={(e) => updateLineItem(index, "serviceCovered", e.target.checked)} />
                               Service covered by benefit plan

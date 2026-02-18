@@ -478,3 +478,137 @@ def test_line_item_limit_configurable():
         # Restore original limit
         config.MAX_LINE_ITEMS_PER_CLAIM = original
         main_module.MAX_LINE_ITEMS_PER_CLAIM = original
+
+
+# ---------- 12. test_pointer_present_with_value ----------
+
+def test_pointer_present_with_value():
+    """Line item with diagnosis_pointer='AB' should NOT trigger 'missing' error."""
+    pid, iid = _create_patient_and_insurance(
+        name="Pointer Test", dob="1991-03-15", payer="Aetna", member_id="PT100"
+    )
+    resp = client.post(
+        "/api/claim-readiness",
+        json={
+            "patient_id": pid,
+            "insurance_id": iid,
+            "date_of_service": "2025-04-01",
+            "line_items": [
+                _full_line_item(1, diagnosis_pointer="AB"),
+            ],
+        },
+    )
+    data = resp.json()
+    pointer_checks = [c for c in data["checks"] if c["check_name"] == "diagnosis_pointer_present"]
+    assert len(pointer_checks) == 1
+    assert pointer_checks[0]["passed"] is True
+
+
+# ---------- 13. test_pointer_present_with_numbers ----------
+
+def test_pointer_present_with_numbers():
+    """Line item with diagnosis_pointer='123' should NOT trigger 'missing' error
+    (it should trigger a format/reference error instead)."""
+    pid, iid = _create_patient_and_insurance(
+        name="Pointer Num", dob="1991-03-16", payer="Aetna", member_id="PN200"
+    )
+    resp = client.post(
+        "/api/claim-readiness",
+        json={
+            "patient_id": pid,
+            "insurance_id": iid,
+            "date_of_service": "2025-04-02",
+            "line_items": [
+                _full_line_item(1, diagnosis_pointer="123"),
+            ],
+        },
+    )
+    data = resp.json()
+    present_checks = [c for c in data["checks"] if c["check_name"] == "diagnosis_pointer_present"]
+    assert len(present_checks) == 1
+    assert present_checks[0]["passed"] is True  # value IS present
+
+    # Should fail the reference/valid check instead (123 is not a valid A-L pointer)
+    valid_checks = [c for c in data["checks"] if c["check_name"] == "diagnosis_pointer_valid"]
+    assert len(valid_checks) == 1
+    assert valid_checks[0]["passed"] is False
+
+
+# ---------- 14. test_pointer_missing_when_empty ----------
+
+def test_pointer_missing_when_empty():
+    """Line item with diagnosis_pointer='' or None should trigger 'missing' error."""
+    pid, iid = _create_patient_and_insurance(
+        name="Pointer Empty", dob="1991-03-17", payer="Aetna", member_id="PE300"
+    )
+    # Test with empty string
+    resp = client.post(
+        "/api/claim-readiness",
+        json={
+            "patient_id": pid,
+            "insurance_id": iid,
+            "date_of_service": "2025-04-03",
+            "line_items": [
+                _full_line_item(1, diagnosis_pointer=""),
+            ],
+        },
+    )
+    data = resp.json()
+    present_checks = [c for c in data["checks"] if c["check_name"] == "diagnosis_pointer_present"]
+    assert len(present_checks) == 1
+    assert present_checks[0]["passed"] is False
+
+    # Test with None
+    resp2 = client.post(
+        "/api/claim-readiness",
+        json={
+            "patient_id": pid,
+            "insurance_id": iid,
+            "date_of_service": "2025-04-04",
+            "line_items": [
+                _full_line_item(1, diagnosis_pointer=None),
+            ],
+        },
+    )
+    data2 = resp2.json()
+    present_checks2 = [c for c in data2["checks"] if c["check_name"] == "diagnosis_pointer_present"]
+    assert len(present_checks2) == 1
+    assert present_checks2[0]["passed"] is False
+
+
+# ---------- 15. test_pointer_field_name_consistency ----------
+
+def test_pointer_field_name_consistency():
+    """Verify the API accepts and returns diagnosis_pointer on line items."""
+    pid, iid = _create_patient_and_insurance(
+        name="Pointer Key", dob="1991-03-18", payer="Aetna", member_id="PK400"
+    )
+    resp = client.post(
+        "/api/claim-readiness",
+        json={
+            "patient_id": pid,
+            "insurance_id": iid,
+            "date_of_service": "2025-04-05",
+            "line_items": [
+                {
+                    "line_number": 1,
+                    "cpt_code": "99213",
+                    "icd_code": "J06.9",
+                    "diagnosis_pointer": "A",
+                    "service_covered": True,
+                    "non_covered_charges": False,
+                    "in_network": True,
+                },
+            ],
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    # The check should see the pointer value
+    present_checks = [c for c in data["checks"] if c["check_name"] == "diagnosis_pointer_present"]
+    assert len(present_checks) == 1
+    assert present_checks[0]["passed"] is True
+    # Valid pointer referencing first ICD code
+    valid_checks = [c for c in data["checks"] if c["check_name"] == "diagnosis_pointer_valid"]
+    assert len(valid_checks) == 1
+    assert valid_checks[0]["passed"] is True

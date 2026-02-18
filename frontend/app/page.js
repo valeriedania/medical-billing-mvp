@@ -473,7 +473,38 @@ export default function Home() {
     logEvent("readiness_rerun_started");
 
     try {
-      await runReadiness(lastReadinessPayload, "rerun");
+      // Rebuild payload from current form state, keeping server-assigned IDs
+      const freshPayload = {
+        patient_id: lastReadinessPayload.patient_id,
+        insurance_id: lastReadinessPayload.insurance_id,
+        date_of_service: dateOfService || new Date().toISOString().slice(0, 10),
+        line_items: lineItems.map(item => ({
+          line_number: item.lineNumber,
+          cpt_code: item.cptCode || null,
+          modifier: item.modifier || null,
+          icd_code: item.icdCode || null,
+          diagnosis_pointer: item.diagnosisPointer || null,
+          service_covered: item.serviceCovered,
+          non_covered_charges: item.nonCoveredCharges,
+          in_network: item.inNetwork,
+        })),
+        member_eligible_at_service: memberEligibleAtService,
+        ordering_provider_name: orderingProviderName || null,
+        ordering_provider_npi: orderingProviderNpi || null,
+        clia_number: cliaNumber || null,
+        fee_schedule_ok: feeScheduleOk,
+        diagnosis_procedure_match: diagnosisProcedureMatch,
+        cpt_supported_by_diagnosis: cptSupportedByDiagnosis,
+        ndc_number: ndcNumber || null,
+        subscriber_name: subscriberName || null,
+        subscriber_member_id: subscriberMemberId || null,
+        other_subscriber_member_id: otherSubscriberMemberId || null,
+        payer_id: payerId || null,
+        plan_valid: planValid,
+        duplicate_claim: duplicateClaim,
+      };
+      setLastReadinessPayload(freshPayload);
+      await runReadiness(freshPayload, "rerun");
     } catch (error) {
       setRerunError(
         error instanceof Error

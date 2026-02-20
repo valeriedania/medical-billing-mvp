@@ -8,7 +8,6 @@ import {
   FileSpreadsheet,
   Info,
 } from "lucide-react";
-import { toast } from "sonner";
 import { motion, AnimatePresence } from "motion/react";
 
 export function FileUploader({ onUploadComplete }) {
@@ -36,7 +35,6 @@ export function FileUploader({ onUploadComplete }) {
       setIsUploading(true);
       setTimeout(() => {
         setIsUploading(false);
-        toast.success("File uploaded successfully");
         if (onUploadComplete) onUploadComplete(selectedFile);
       }, 1500);
       return;

@@ -675,6 +675,17 @@ export default function Home() {
 
 
   return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div>
+          <p className="eyebrow">ClaimReady</p>
+          <h1>Insurance Eligibility + Claim Readiness</h1>
+        </div>
+        <div className="header-note">
+          Internal tool for a pilot clinic
+        </div>
+      </header>
+      <main>
     <div className="page">
       <section className="card">
         <div className="upload-header">
@@ -1363,6 +1374,8 @@ export default function Home() {
           />
         </div>
       </div>
+    </div>
+      </main>
     </div>
   );
 }

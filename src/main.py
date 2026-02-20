@@ -83,6 +83,7 @@ class CheckResult(BaseModel):
     priority: str  # "high" or "warning"
     line_number: Optional[int] = None
     fix_suggestion: str
+    field_key: str = ""
 
 
 class LineItem(BaseModel):
@@ -91,6 +92,8 @@ class LineItem(BaseModel):
     modifier: Optional[str] = None
     icd_code: Optional[str] = None
     diagnosis_pointer: Optional[str] = None
+    place_of_service: Optional[str] = None
+    charges: Optional[float] = None
     service_covered: bool = False
     non_covered_charges: bool = False
     in_network: bool = False
@@ -100,14 +103,19 @@ class ReadinessRequest(BaseModel):
     patient_id: str
     insurance_id: str
     patient_dob: Optional[date] = None
+    patient_sex: Optional[str] = None
     date_of_service: Optional[date] = None
     line_items: List[LineItem] = []
     patient_address: Optional[str] = None
+    patient_address_2: Optional[str] = None
     patient_city: Optional[str] = None
     patient_state: Optional[str] = None
     patient_zip: Optional[str] = None
     patient_phone: Optional[str] = None
+    patient_relationship_to_subscriber: Optional[str] = None
     member_eligible_at_service: Optional[bool] = None
+    rendering_provider_name: Optional[str] = None
+    rendering_provider_npi: Optional[str] = None
     ordering_provider_name: Optional[str] = None
     ordering_provider_npi: Optional[str] = None
     clia_number: Optional[str] = None
@@ -117,8 +125,11 @@ class ReadinessRequest(BaseModel):
     ndc_number: Optional[str] = None
     subscriber_name: Optional[str] = None
     subscriber_member_id: Optional[str] = None
+    subscriber_relationship: Optional[str] = None
     other_subscriber_member_id: Optional[str] = None
     payer_id: Optional[str] = None
+    plan_type: Optional[str] = None
+    group_number: Optional[str] = None
     plan_valid: Optional[bool] = None
     duplicate_claim: Optional[bool] = None
 
@@ -178,6 +189,10 @@ FIX_SUGGESTIONS = {
     "date_of_service_present": "Enter a valid date of service (YYYY-MM-DD or MM/DD/YYYY).",
     "payer_present": "Enter the insurance payer name.",
     "member_id_present": "Enter the insurance member ID.",
+    "group_number_present": "Add the group number from the insurance card.",
+    "rendering_provider_name_present": "Add the rendering provider name.",
+    "rendering_provider_npi_present": "Add the rendering provider NPI (10 digits).",
+    "rendering_provider_npi_valid": "NPI must be exactly 10 numeric digits.",
     "provider_name_present": "Add the ordering/referring provider name.",
     "provider_npi_present": "Add the ordering/referring provider NPI.",
     "subscriber_name_present": "Confirm subscriber name matches the insurance record.",
@@ -192,15 +207,52 @@ FIX_SUGGESTIONS = {
     "icd_code_valid_format": "ICD-10 must be a letter followed by 2-6 digits/characters (e.g. J06.9).",
     "diagnosis_pointer_present": "Add the diagnosis pointer linking this line to the ICD-10 code.",
     "diagnosis_pointer_valid": "Diagnosis pointer must reference a valid ICD-10 code on this claim.",
+    "place_of_service_present": "Enter a 2-digit place of service code (e.g. 11 for Office).",
+    "charges_present": "Enter the charge amount for this service line.",
     "service_covered": "Confirm the service is covered under the patient's plan.",
     "non_covered_charges": "Review non-covered charges or split them into a patient-responsible bill.",
     "in_network_provider": "Confirm the provider is in-network or update billing provider information.",
+}
+
+# Maps check_name -> field_key for UI field highlighting
+FIELD_KEY_MAP = {
+    "patient_first_name_present": "patient_first_name",
+    "patient_last_name_present": "patient_last_name",
+    "patient_dob_present": "patient_dob",
+    "patient_address_present": "patient_address",
+    "date_of_service_present": "date_of_service",
+    "payer_present": "payer",
+    "member_id_present": "member_id",
+    "group_number_present": "group_number",
+    "rendering_provider_name_present": "rendering_provider_name",
+    "rendering_provider_npi_present": "rendering_provider_npi",
+    "rendering_provider_npi_valid": "rendering_provider_npi",
+    "provider_name_present": "ordering_provider_name",
+    "provider_npi_present": "ordering_provider_npi",
+    "subscriber_name_present": "subscriber_name",
+    "subscriber_member_id_present": "subscriber_member_id",
+    "payer_id_present": "payer_id",
+    "duplicate_claim": "duplicate_claim",
+    "member_eligible_at_service": "member_eligible_at_service",
+    "cpt_code_present": "cpt_code",
+    "cpt_code_valid_format": "cpt_code",
+    "modifier_valid_format": "modifier",
+    "icd_code_present": "icd_code",
+    "icd_code_valid_format": "icd_code",
+    "diagnosis_pointer_present": "diagnosis_pointer",
+    "diagnosis_pointer_valid": "diagnosis_pointer",
+    "place_of_service_present": "place_of_service",
+    "charges_present": "charges",
+    "service_covered": "service_covered",
+    "non_covered_charges": "non_covered_charges",
+    "in_network_provider": "in_network",
 }
 
 # Format validation patterns
 CPT_PATTERN = re.compile(r"^\d{5}$")
 ICD10_PATTERN = re.compile(r"^[A-Za-z]\d{2}(\.\d{1,4})?$")
 MODIFIER_PATTERN = re.compile(r"^[A-Za-z0-9]+$")
+NPI_PATTERN = re.compile(r"^\d{10}$")
 
 
 def build_check(
@@ -217,6 +269,7 @@ def build_check(
         priority=priority,
         line_number=line_number,
         fix_suggestion="No action needed." if passed else FIX_SUGGESTIONS.get(check_name, "Review and update the claim details."),
+        field_key=FIELD_KEY_MAP.get(check_name, check_name),
     )
 
 
@@ -232,36 +285,78 @@ def append_log(filename: str, payload: Dict) -> None:
 
 HEADER_ALIASES = {
     "patient_first_name": [
-        "patient_first_name",
-        "first_name",
-        "patient_fname",
-        "patient_first",
-        "pt_first_name",
+        "patient_first_name", "first_name", "patient_fname",
+        "patient_first", "pt_first_name", "pat_first",
     ],
     "patient_last_name": [
-        "patient_last_name",
-        "last_name",
-        "patient_lname",
-        "patient_last",
-        "pt_last_name",
+        "patient_last_name", "last_name", "patient_lname",
+        "patient_last", "pt_last_name", "pat_last",
     ],
     "date_of_birth": [
-        "patient_dob",
-        "dob",
-        "date_of_birth",
-        "date_of_births",
-        "birth_date",
+        "patient_dob", "dob", "date_of_birth", "date_of_births", "birth_date",
     ],
-    "member_id": ["insured_id", "member_id", "subscriber_id", "primary_insured_id"],
-    "payer": ["insurance_name", "payer", "payer_name", "primary_insurance"],
+    "patient_sex": ["patient_sex", "sex", "gender", "patient_gender"],
+    "patient_address": [
+        "patient_address", "address", "address_line_1", "address1",
+        "patient_address_1", "street_address",
+    ],
+    "patient_address_2": [
+        "patient_address_2", "address_2", "address_line_2", "address2", "apt", "suite",
+    ],
+    "patient_city": ["patient_city", "city"],
+    "patient_state": ["patient_state", "state"],
+    "patient_zip": ["patient_zip", "zip", "zip_code", "zipcode", "postal_code"],
+    "patient_phone": ["patient_phone", "phone", "phone_number", "telephone"],
+    "member_id": [
+        "insured_id", "member_id", "subscriber_id",
+        "primary_insured_id", "ins_member_id",
+    ],
+    "payer": [
+        "insurance_name", "payer", "payer_name",
+        "primary_insurance", "ins_name", "insurance",
+    ],
+    "payer_id": ["payer_id", "electronic_payer_id", "payer_identifier"],
+    "plan_type": ["plan_type", "insurance_plan_type", "plan"],
+    "group_number": ["group_number", "group_no", "group_id", "ins_group"],
     "patient_name": [
-        "patient_name",
-        "patient_full_name",
-        "full_name",
-        "patientname",
-        "pt_name",
+        "patient_name", "patient_full_name", "full_name", "patientname", "pt_name",
     ],
-    "icd_code": ["icd_code", "diagnosis_code", "icd_10_code", "icd10_code"],
+    "rendering_provider_name": [
+        "rendering_provider_name", "rendering_provider", "provider",
+        "doctor", "physician", "provider_name",
+    ],
+    "rendering_provider_npi": [
+        "rendering_provider_npi", "rendering_npi", "npi", "provider_npi",
+    ],
+    "ordering_provider_name": [
+        "ordering_provider_name", "ordering_provider",
+        "referring_provider_name", "referring_provider",
+    ],
+    "ordering_provider_npi": [
+        "ordering_provider_npi", "ordering_npi",
+        "referring_provider_npi", "referring_npi",
+    ],
+    "subscriber_name": ["subscriber_name", "insured_name", "policy_holder_name"],
+    "subscriber_member_id": ["subscriber_member_id", "subscriber_id_number"],
+    "other_subscriber_member_id": [
+        "other_subscriber_member_id", "secondary_subscriber_id",
+        "other_insured_id",
+    ],
+    "clia_number": ["clia_number", "clia", "lab_clia"],
+    "date_of_service": ["date_of_service", "dos", "service_date"],
+    "cpt_code": ["cpt_code", "cpt", "procedure_code", "hcpcs", "hcpcs_code"],
+    "modifier": ["modifier", "mod", "modifier_code"],
+    "icd_code": [
+        "icd_code", "diagnosis_code", "icd_10_code", "icd10_code", "dx",
+        "diagnosis", "icd10",
+    ],
+    "diagnosis_pointer": ["diagnosis_pointer", "dx_pointer", "diag_pointer"],
+    "place_of_service": [
+        "place_of_service", "pos", "place_of_svc", "service_place",
+    ],
+    "charges": [
+        "charges", "charge_amount", "amount", "fee", "line_charge", "billed_amount",
+    ],
 }
 
 
@@ -421,6 +516,16 @@ def check_line_item(item: LineItem, all_icd_codes: List[Optional[str]]) -> List[
         results.append(build_check("diagnosis_pointer_valid", pointer_valid, "warning",
             f"{prefix}Diagnosis pointer references a valid ICD-10." if pointer_valid else f"{prefix}Diagnosis pointer does not reference a valid ICD-10 on this claim.", line_number=ln))
 
+    # Place of service present
+    has_pos = bool(item.place_of_service and item.place_of_service.strip())
+    results.append(build_check("place_of_service_present", has_pos, "warning",
+        f"{prefix}Place of service captured." if has_pos else f"{prefix}Place of service is missing.", line_number=ln))
+
+    # Charges present and > 0
+    has_charges = item.charges is not None and item.charges > 0
+    results.append(build_check("charges_present", has_charges, "warning",
+        f"{prefix}Charges captured." if has_charges else f"{prefix}Charges are missing or zero.", line_number=ln))
+
     # Service covered by benefit plan
     results.append(build_check("service_covered", item.service_covered, "high",
         f"{prefix}Service is covered under the benefit plan." if item.service_covered else f"{prefix}Service coverage not verified.", line_number=ln))
@@ -474,11 +579,26 @@ async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
     checks.append(build_check("member_id_present", bool(member_id and member_id.strip()), "high",
         "Member ID captured." if member_id and member_id.strip() else "Member ID is missing."))
 
+    checks.append(build_check("group_number_present", bool(payload.group_number and payload.group_number.strip()), "warning",
+        "Group number captured." if payload.group_number and payload.group_number.strip() else "Group number is missing."))
+
+    checks.append(build_check("rendering_provider_name_present", bool(payload.rendering_provider_name and payload.rendering_provider_name.strip()), "warning",
+        "Rendering provider name captured." if payload.rendering_provider_name and payload.rendering_provider_name.strip() else "Rendering provider name is missing."))
+
+    has_rendering_npi = bool(payload.rendering_provider_npi and payload.rendering_provider_npi.strip())
+    checks.append(build_check("rendering_provider_npi_present", has_rendering_npi, "warning",
+        "Rendering provider NPI captured." if has_rendering_npi else "Rendering provider NPI is missing."))
+
+    if has_rendering_npi:
+        npi_valid = bool(NPI_PATTERN.match(payload.rendering_provider_npi.strip()))
+        checks.append(build_check("rendering_provider_npi_valid", npi_valid, "warning",
+            "Rendering provider NPI format is valid." if npi_valid else "Rendering provider NPI must be exactly 10 digits."))
+
     checks.append(build_check("provider_name_present", bool(payload.ordering_provider_name and payload.ordering_provider_name.strip()), "warning",
-        "Provider name captured." if payload.ordering_provider_name and payload.ordering_provider_name.strip() else "Provider name is missing."))
+        "Ordering/referring provider name captured." if payload.ordering_provider_name and payload.ordering_provider_name.strip() else "Ordering/referring provider name is missing."))
 
     checks.append(build_check("provider_npi_present", bool(payload.ordering_provider_npi and payload.ordering_provider_npi.strip()), "warning",
-        "Provider NPI captured." if payload.ordering_provider_npi and payload.ordering_provider_npi.strip() else "Provider NPI is missing."))
+        "Ordering/referring provider NPI captured." if payload.ordering_provider_npi and payload.ordering_provider_npi.strip() else "Ordering/referring provider NPI is missing."))
 
     checks.append(build_check("subscriber_name_present", bool(payload.subscriber_name and payload.subscriber_name.strip()), "warning",
         "Subscriber name captured." if payload.subscriber_name and payload.subscriber_name.strip() else "Subscriber name is missing."))
@@ -538,6 +658,10 @@ async def claim_readiness_check(payload: ReadinessRequest) -> ReadinessResponse:
         line_summaries.append({
             "line_number": ln,
             "cpt_code": item.cpt_code,
+            "icd_code": item.icd_code,
+            "modifier": item.modifier,
+            "place_of_service": item.place_of_service,
+            "charges": item.charges,
             "status": line_status,
         })
 
@@ -616,15 +740,24 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
     # Build line items from grouped rows
     line_items = []
     for idx, r in enumerate(group_rows):
+        charges_str = r.get("charges") or ""
+        charges_val = None
+        if charges_str.strip():
+            try:
+                charges_val = float(charges_str.strip().replace("$", "").replace(",", ""))
+            except ValueError:
+                charges_val = None
         line_items.append(LineItem(
             line_number=idx + 1,
             cpt_code=r.get("cpt_code") or None,
             modifier=r.get("modifier") or None,
             icd_code=r.get("icd_code") or None,
             diagnosis_pointer=r.get("diagnosis_pointer") or None,
-            service_covered=parse_bool(r.get("benefit_covered")) or False,
+            place_of_service=r.get("place_of_service") or None,
+            charges=charges_val,
+            service_covered=parse_bool(r.get("benefit_covered")) or parse_bool(r.get("service_covered")) or False,
             non_covered_charges=parse_bool(r.get("non_covered_charges")) or False,
-            in_network=parse_bool(r.get("in_network_provider")) or False,
+            in_network=parse_bool(r.get("in_network_provider")) or parse_bool(r.get("in_network")) or False,
         ))
 
     # Use first row for claim-level fields
@@ -649,15 +782,29 @@ async def claim_readiness_upload(file: UploadFile = File(...)) -> ClaimUploadRes
         patient_id=patient.id,
         insurance_id=insurance.id,
         patient_dob=patient.date_of_birth,
+        patient_sex=row.get("patient_sex") or None,
         date_of_service=parse_date(row.get("date_of_service")),
         line_items=line_items,
         patient_address=row.get("patient_address") or None,
+        patient_address_2=row.get("patient_address_2") or None,
+        patient_city=row.get("patient_city") or None,
+        patient_state=row.get("patient_state") or None,
+        patient_zip=row.get("patient_zip") or None,
+        patient_phone=row.get("patient_phone") or None,
+        patient_relationship_to_subscriber=row.get("patient_relationship_to_subscriber") or None,
         member_eligible_at_service=parse_bool(row.get("member_eligible_at_service")),
+        rendering_provider_name=row.get("rendering_provider_name") or None,
+        rendering_provider_npi=row.get("rendering_provider_npi") or None,
         ordering_provider_name=row.get("ordering_provider_name") or None,
         ordering_provider_npi=row.get("ordering_provider_npi") or None,
+        clia_number=row.get("clia_number") or None,
         subscriber_name=row.get("subscriber_name") or None,
         subscriber_member_id=row.get("subscriber_member_id") or None,
+        subscriber_relationship=row.get("subscriber_relationship") or None,
+        other_subscriber_member_id=row.get("other_subscriber_member_id") or None,
         payer_id=row.get("payer_id") or None,
+        plan_type=insurance.plan_type or None,
+        group_number=insurance.group_number or None,
     )
 
     readiness = await claim_readiness_check(readiness_request)

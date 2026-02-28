@@ -2,10 +2,13 @@
 
 import { User, Calendar, FileText, Building2, ChevronLeft } from "lucide-react";
 
-export function ClaimHeader({ claim }) {
+export function ClaimHeader({ claim, onBackToQueue }) {
   return (
     <div className="mb-8">
-      <button className="flex items-center text-sm text-slate-500 hover:text-slate-800 mb-4 font-medium transition-colors">
+      <button
+        onClick={onBackToQueue}
+        className="flex items-center text-sm text-slate-500 hover:text-slate-800 mb-4 font-medium transition-colors"
+      >
         <ChevronLeft className="w-4 h-4 mr-1" />
         Back to Queue
       </button>

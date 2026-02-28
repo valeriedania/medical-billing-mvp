@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
-import { Layout } from "./components/Layout";
+import { useEffect, useCallback, useState } from "react";
 import { ClaimSummary } from "./components/ClaimSummary";
 import { ErrorList } from "./components/ErrorList";
 import { ClaimHeader } from "./components/ClaimHeader";
@@ -12,31 +11,29 @@ import { ClaimCoverageSection } from "./components/ClaimCoverageSection";
 import { ProviderSubscriberSection } from "./components/ProviderSubscriberSection";
 import { ClaimDetailsSidebar } from "./components/ClaimDetailsSidebar";
 import { ArrowLeft, Upload, Loader2 } from "lucide-react";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
+import { useClaim } from "./context/ClaimContext";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 export default function RedesignPage() {
-  // --- View state ---
-  const [view, setView] = useState("upload");
-  const [activeTab, setActiveTab] = useState("overview");
+  const {
+    patient, setPatient,
+    insurance, setInsurance,
+    readiness, setReadiness,
+    readinessInput, setReadinessInput,
+    eligibility, setEligibility,
+    claimOverrides, setClaimOverrides,
+    lineItems, setLineItems,
+    expandedLines, setExpandedLines,
+    view, setView,
+    activeTab, setActiveTab,
+  } = useClaim();
+
+  // --- Local-only state ---
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-
-  // --- Data from backend ---
-  const [patient, setPatient] = useState(null);
-  const [insurance, setInsurance] = useState(null);
-  const [readiness, setReadiness] = useState(null);
-  const [readinessInput, setReadinessInput] = useState(null);
-  const [eligibility, setEligibility] = useState(null);
-
-  // --- Editable claim state (populated from backend, user can override) ---
-  const [claimOverrides, setClaimOverrides] = useState({});
-  const [lineItems, setLineItems] = useState([]);
-  const [expandedLines, setExpandedLines] = useState([]);
-
-  // --- Upload state ---
   const [recheckLoading, setRecheckLoading] = useState(false);
 
   // --- Session ---
@@ -318,7 +315,6 @@ export default function RedesignPage() {
 
   const resetOverrides = () => {
     setClaimOverrides({});
-    // Reset line items to original from readinessInput
     if (readinessInput?.line_items) {
       setLineItems(
         readinessInput.line_items.map((li) => ({
@@ -377,7 +373,6 @@ export default function RedesignPage() {
   // --- Fix Now: scroll to field and switch tab ---
   const handleFixNow = (error) => {
     const fk = error.fieldKey;
-    // Determine which tab contains this field
     const patientFields = [
       "patient_first_name", "patient_last_name", "patient_dob",
       "patient_address", "patient_city", "patient_state", "patient_zip", "patient_phone",
@@ -414,7 +409,6 @@ export default function RedesignPage() {
       setActiveTab("coverage");
     }
 
-    // Scroll to the field after a brief delay for tab switch
     setTimeout(() => {
       const el = document.querySelector(`[data-field="${fk}"]`) ||
         (error.lineNumber ? document.querySelector(`[data-field="${fk}_${error.lineNumber}"]`) : null);
@@ -437,9 +431,7 @@ export default function RedesignPage() {
   const hasData = !!readiness;
 
   return (
-    <Layout>
-      <Toaster position="top-center" richColors />
-
+    <>
       {view === "dashboard" && hasData ? (
         <>
           <div className="mb-4">
@@ -459,6 +451,7 @@ export default function RedesignPage() {
               totalAmount: totalCharges,
               readinessScore: readinessStats.readinessScore,
             }}
+            onBackToQueue={() => setView("upload")}
           />
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
@@ -625,6 +618,6 @@ export default function RedesignPage() {
           )}
         </div>
       )}
-    </Layout>
+    </>
   );
 }

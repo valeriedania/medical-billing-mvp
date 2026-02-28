@@ -8,12 +8,37 @@ import {
   Search,
   Menu,
   ShieldCheck,
+  Shield,
   HelpCircle,
 } from "lucide-react";
 import { useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useClaim } from "../context/ClaimContext";
 
 export function Layout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const pathname = usePathname();
+  const router = useRouter();
+  const { readiness, view, setView } = useClaim();
+
+  const isOnDashboard = pathname === "/redesign";
+  const hasClaim = !!readiness;
+
+  function handleClaimsQueueClick(e) {
+    e.preventDefault();
+    if (isOnDashboard && hasClaim) {
+      // Already on dashboard — switch to claim view
+      setView("dashboard");
+    } else if (hasClaim) {
+      // On another page — navigate to dashboard and show claim
+      setView("dashboard");
+      router.push("/redesign");
+    } else {
+      // No claim yet — go to upload page
+      router.push("/redesign");
+    }
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex font-sans text-slate-900">
@@ -30,15 +55,26 @@ export function Layout({ children }) {
           <SidebarItem
             icon={<LayoutDashboard className="w-5 h-5" />}
             label="Dashboard"
+            href="/redesign"
+            active={isOnDashboard && (view === "upload" || !hasClaim)}
           />
-          <SidebarItem
+          <SidebarButton
             icon={<FileText className="w-5 h-5" />}
             label="Claims Queue"
-            active
+            onClick={handleClaimsQueueClick}
+            active={isOnDashboard && view === "dashboard" && hasClaim}
+          />
+          <SidebarItem
+            icon={<Shield className="w-5 h-5" />}
+            label="Eligibility"
+            href="/redesign/eligibility"
+            active={pathname === "/redesign/eligibility"}
           />
           <SidebarItem
             icon={<Settings className="w-5 h-5" />}
             label="Settings"
+            href="#"
+            active={false}
           />
         </nav>
 
@@ -56,6 +92,55 @@ export function Layout({ children }) {
           </div>
         </div>
       </aside>
+
+      {/* Mobile sidebar overlay */}
+      {sidebarOpen && (
+        <>
+          <div
+            className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <aside className="fixed inset-y-0 left-0 z-50 flex flex-col w-64 bg-slate-900 text-white border-r border-slate-800 lg:hidden">
+            <div className="h-16 flex items-center px-6 border-b border-slate-800">
+              <div className="flex items-center gap-2 font-bold text-xl tracking-tight">
+                <ShieldCheck className="w-6 h-6 text-blue-400" />
+                <span>ClaimReady</span>
+              </div>
+            </div>
+            <nav className="flex-1 px-4 py-6 space-y-1">
+              <SidebarItem
+                icon={<LayoutDashboard className="w-5 h-5" />}
+                label="Dashboard"
+                href="/redesign"
+                active={isOnDashboard && (view === "upload" || !hasClaim)}
+                onClick={() => setSidebarOpen(false)}
+              />
+              <SidebarButton
+                icon={<FileText className="w-5 h-5" />}
+                label="Claims Queue"
+                onClick={(e) => {
+                  handleClaimsQueueClick(e);
+                  setSidebarOpen(false);
+                }}
+                active={isOnDashboard && view === "dashboard" && hasClaim}
+              />
+              <SidebarItem
+                icon={<Shield className="w-5 h-5" />}
+                label="Eligibility"
+                href="/redesign/eligibility"
+                active={pathname === "/redesign/eligibility"}
+                onClick={() => setSidebarOpen(false)}
+              />
+              <SidebarItem
+                icon={<Settings className="w-5 h-5" />}
+                label="Settings"
+                href="#"
+                active={false}
+              />
+            </nav>
+          </aside>
+        </>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -108,10 +193,11 @@ export function Layout({ children }) {
   );
 }
 
-function SidebarItem({ icon, label, active = false }) {
+function SidebarItem({ icon, label, active = false, href = "#", onClick }) {
   return (
-    <a
-      href="#"
+    <Link
+      href={href}
+      onClick={onClick}
       className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
         active
           ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20"
@@ -120,6 +206,22 @@ function SidebarItem({ icon, label, active = false }) {
     >
       {icon}
       {label}
-    </a>
+    </Link>
+  );
+}
+
+function SidebarButton({ icon, label, active = false, onClick }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+        active
+          ? "bg-blue-600 text-white shadow-lg shadow-blue-900/20"
+          : "text-slate-400 hover:text-white hover:bg-slate-800"
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
   );
 }

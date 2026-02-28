@@ -37,6 +37,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# --- Eligibility module ---
+from src.eligibility import eligibility_router
+app.include_router(eligibility_router)
+
 # --- Models ---
 class CoverageStatus(str, Enum):
     ACTIVE = "active"

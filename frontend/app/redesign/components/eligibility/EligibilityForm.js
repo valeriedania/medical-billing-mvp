@@ -16,9 +16,25 @@ const PAYER_OPTIONS = [
 const inputBase =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm transition-shadow focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20";
 
+const KNOWN_PAYERS = PAYER_OPTIONS.filter((p) => p !== "Other");
+
 export default function EligibilityForm({ form, onChange, onSubmit, loading }) {
+  // Determine if the current payer_name is a known option or custom
+  const isKnownPayer = KNOWN_PAYERS.includes(form.payer_name);
+  const selectValue = isKnownPayer ? form.payer_name : "Other";
+
   function handleChange(field) {
     return (e) => onChange({ ...form, [field]: e.target.value });
+  }
+
+  function handlePayerSelect(e) {
+    const val = e.target.value;
+    if (val === "Other") {
+      // Switch to Other — clear payer_name so user types it, unless already custom
+      onChange({ ...form, payer_name: isKnownPayer ? "" : form.payer_name });
+    } else {
+      onChange({ ...form, payer_name: val });
+    }
   }
 
   function handleSubmit(e) {
@@ -94,9 +110,8 @@ export default function EligibilityForm({ form, onChange, onSubmit, loading }) {
             Payer <span className="text-red-500">*</span>
           </label>
           <select
-            value={form.payer_name}
-            onChange={handleChange("payer_name")}
-            required
+            value={selectValue}
+            onChange={handlePayerSelect}
             className={inputBase}
           >
             {PAYER_OPTIONS.map((p) => (
@@ -105,6 +120,16 @@ export default function EligibilityForm({ form, onChange, onSubmit, loading }) {
               </option>
             ))}
           </select>
+          {selectValue === "Other" && (
+            <input
+              type="text"
+              value={form.payer_name}
+              onChange={handleChange("payer_name")}
+              placeholder="Enter payer name"
+              required
+              className={inputBase + " mt-1.5"}
+            />
+          )}
         </div>
 
         {/* Group Number */}

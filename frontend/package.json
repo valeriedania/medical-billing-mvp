@@ -6,11 +6,19 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "lint:eslint": "eslint 'app/**/*.{js,jsx}'",
+    "format": "prettier --write 'app/**/*.{js,jsx,css,json}'",
+    "format:check": "prettier --check 'app/**/*.{js,jsx,css,json}'"
   },
   "dependencies": {
     "next": "14.0.3",
     "react": "18.2.0",
     "react-dom": "18.2.0"
+  },
+  "devDependencies": {
+    "eslint": "^8.55.0",
+    "eslint-config-next": "14.0.3",
+    "prettier": "^3.2.0"
   }
 }

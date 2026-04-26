@@ -1,0 +1,8 @@
+# Additional dev tools (base deps are in requirements.txt)
+# ruff, mypy, pytest, pytest-cov, httpx already pinned there
+
+# Security
+pip-audit>=2.7
+
+# Pre-commit hooks
+pre-commit>=3.7

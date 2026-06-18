@@ -111,7 +111,7 @@ def test_patient_demographics_warnings_only():
     )
     insurance_response = client.post(
         "/api/insurance",
-        json={"payer": "Blue Cross", "member_id": "ABC123", "plan_type": ""},
+        json={"payer": "Blue Cross", "member_id": "ABC123", "plan_type": "PPO"},
     )
     patient_id = patient_response.json()["id"]
     insurance_id = insurance_response.json()["id"]
@@ -122,11 +122,22 @@ def test_patient_demographics_warnings_only():
             "patient_id": patient_id,
             "insurance_id": insurance_id,
             "patient_dob": "1985-04-22",
+            "date_of_service": "2025-01-19",
             "patient_address": "123 Main St",
             "patient_city": "Springfield",
             "patient_state": "CA",
             "patient_zip": "90210",
             "patient_phone": "",
+            "member_eligible_at_service": True,
+            "benefit_covered": True,
+            "non_covered_charges": False,
+            "in_network_provider": True,
+            "ordering_provider_name": "Dr. Smith",
+            "ordering_provider_npi": "1234567890",
+            "clia_number": "01D1234567",
+            "ndc_number": "12345-6789-01",
+            "duplicate_claim": False,
+            "plan_valid": True,
         },
     )
     data = readiness_response.json()
